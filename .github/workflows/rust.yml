@@ -1,0 +1,53 @@
+name: Rust
+
+on:
+  # 私有仓库：节省 Actions 额度 —— 普通提交 / PR 不再触发编译，
+  # 仅打 tag 时跑；需要时可手动 dispatch（rword 同款策略）。
+  push:
+    tags: ['*']
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libfontconfig1-dev libfreetype6-dev
+    # office-rs-fonts 在 native 侧走 fontconfig/freetype 探测系统字体，
+    # Linux runner 需要这两个头文件；rust-toolchain.toml 只钉 channel，
+    # runner 自动装的工具链是最小配置，clippy 组件要显式补（幂等）。
+    - name: Build
+      run: cargo build --workspace --verbose
+    # 家族规则（spec §7）：分层表 + 文件规模/clippy 棘轮。棘轮基线在
+    # Windows 本机记录，本步同时是 clippy 计数在 Linux 上的跨平台对账。
+    # 金标摘要套件随后面的 cargo test --workspace 跑（字体子集已入库，
+    # FontLoader::new_wasm 不碰系统字体，不会因 runner 缺字体跳过）。
+    - name: Workspace rules (layers + ratchet)
+      run: |
+        rustup component add clippy
+        cargo xtask layers
+        cargo xtask ratchet
+    - name: Run tests
+      run: cargo test --workspace --verbose
+
+  # 交叉 type-check：wasm 线的代码宿主 sweep 不编译，曾静默烂掉。cargo
+  # check 不链接，runner 上 rustup target add 即可。四个数据/解析层 crate
+  # 是 Plan A 阶段唯一承诺 wasm 可编译的面（layout/renderer/component 的
+  # wasm 面随 Plan B 的 web-view 落地再收口）。触发时机沿用省分钟政策
+  # （tag / 手动 dispatch，不随 PR 触发）。
+  cross-check:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install wasm32 target
+      run: rustup target add wasm32-unknown-unknown
+    - name: Cross-check data/parse layer
+      run: cargo check -p rmark-highlight -p rmark-doc -p rmark-theme -p rmark-parser --target wasm32-unknown-unknown --verbose

@@ -1,0 +1,23 @@
+[package]
+name = "rmark-layout"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Flow layout: flattening, breaking, block layout, geometry, digest."
+
+[dependencies]
+rmark-doc.workspace = true
+rmark-theme.workspace = true
+rmark-highlight.workspace = true
+office-rs-fonts.workspace = true
+peniko.workspace = true
+
+[[bench]]
+name = "layout"
+harness = false
+
+[dev-dependencies]
+rmark-corpus.workspace = true
+rmark-theme.workspace = true
+rmark-parser.workspace = true
+criterion.workspace = true

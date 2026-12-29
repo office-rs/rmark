@@ -1,0 +1,18 @@
+[package]
+name = "rmark-parser"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "pulldown-cmark to rmark-doc Document, the single parse entry."
+
+[dependencies]
+rmark-doc.workspace = true
+pulldown-cmark.workspace = true
+
+[[bench]]
+name = "parse"
+harness = false
+
+[dev-dependencies]
+rmark-corpus.workspace = true
+criterion.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "rmark-renderer"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "DocumentLayout to imaging Scene, with selection/scrollbar chrome."
+
+[dependencies]
+rmark-highlight.workspace = true
+rmark-layout.workspace = true
+rmark-theme.workspace = true
+imaging.workspace = true
+peniko.workspace = true
+kurbo.workspace = true
+
+[dev-dependencies]
+rmark-parser.workspace = true
+rmark-corpus.workspace = true
+rmark-theme.workspace = true

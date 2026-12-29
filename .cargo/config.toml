@@ -1,0 +1,4 @@
+# `cargo xtask <layers|ratchet>` runs the workspace rule checks.
+# Aliases only — no build settings live here.
+[alias]
+xtask = "run -p xtask --"

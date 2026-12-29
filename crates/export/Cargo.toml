@@ -1,0 +1,20 @@
+[package]
+name = "rmark-export"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Headless facade: to_html and render_to_scene."
+
+[dependencies]
+rmark-doc.workspace = true
+rmark-parser.workspace = true
+rmark-theme.workspace = true
+rmark-layout.workspace = true
+rmark-renderer.workspace = true
+imaging.workspace = true
+peniko.workspace = true
+
+[dev-dependencies]
+rmark-corpus.workspace = true
+rmark-parser.workspace = true
+rmark-theme.workspace = true

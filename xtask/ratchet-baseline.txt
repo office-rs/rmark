@@ -1,0 +1,19 @@
+# rmark xtask ratchet baseline — these counts only shrink.
+# `cargo xtask ratchet --update` after a change that shrinks or re-homes a file;
+# growth needs `--allow-grow <path=reason>`, recorded under `# notes`.
+
+# lines
+
+# inline-tests
+
+# clippy
+rmark-component 0
+rmark-doc 0
+rmark-export 0
+rmark-highlight 0
+rmark-layout 0
+rmark-parser 0
+rmark-renderer 0
+rmark-theme 0
+
+# notes

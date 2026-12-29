@@ -1,0 +1,24 @@
+//! `rmark-component` — `MarkdownComponent`, the self-contained read-only
+//! markdown facade hosts integrate with (spec §5.6); editing is a phase-2
+//! feature behind `editing`.
+
+pub mod callbacks;
+pub mod config;
+pub mod event;
+pub mod images;
+mod input;
+pub mod markdown_component;
+pub mod render_target;
+pub mod selection;
+
+pub use callbacks::{OutlineItem, PointerCursor};
+pub use config::{Duration, FrameNeed, Instant, MarkdownConfig, Progressive, Modifiers};
+pub use event::{Hit, Key, LinkTarget, MouseButton, ViewEvent};
+pub use images::{ImageLoader, ImageState};
+pub use markdown_component::MarkdownComponent;
+pub use render_target::RenderTarget;
+
+// Re-exports the facade's public geometry/mode types (the plan's §5.6
+// surface names them without a layout path).
+pub use rmark_layout::{Mode, Rect as LayoutRect};
+pub use rmark_renderer::Viewport;

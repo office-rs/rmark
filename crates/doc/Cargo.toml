@@ -1,0 +1,9 @@
+[package]
+name = "rmark-doc"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Source of truth, derived block/inline tree, and coordinate systems."
+
+[dependencies]
+serde.workspace = true

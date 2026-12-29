@@ -1,0 +1,28 @@
+[package]
+name = "rmark-component"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "MarkdownComponent: the read-only interaction facade for hosts."
+
+[features]
+default = ["editing"]
+editing = []
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time.workspace = true
+
+[dependencies]
+rmark-doc.workspace = true
+rmark-parser.workspace = true
+rmark-theme.workspace = true
+rmark-layout.workspace = true
+rmark-renderer.workspace = true
+imaging.workspace = true
+peniko.workspace = true
+image.workspace = true
+
+[dev-dependencies]
+rmark-corpus.workspace = true
+rmark-parser.workspace = true
+rmark-theme.workspace = true

@@ -1,0 +1,97 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this repo. Human contributors
+should read the README / `docs/design/` instead.
+
+## Project Overview
+
+rmark is the office-rs family's markdown member: a Rust + GPU markdown
+**library** (not an app). It owns source text, parsing, layout and
+rendering; hosts own the window/event loop and forward events. One kernel,
+two targets: native (imaging Scene → Vello) and web (WASM + WebGPU, vello_cpu
+fallback) must lay out identically — the golden digest suite pins that.
+Phase 1 (this repo's current state) is the read-only headless kernel:
+`Source` → parse → layout → `DocumentLayout` → Scene, plus a read-only
+`MarkdownComponent`. Editing is phase 2; adapters (xilem / gpui / web) are
+later plans.
+
+## Golden Rules
+
+1. **Layered architecture** (below) — dependencies point strictly upward,
+   machine-checked by `cargo xtask layers`. Never reach past a facade:
+   `rmark-component` for interactive hosts, `rmark-export` for headless
+   hosts. `rmark-layout` never depends on parley / vello / imaging /
+   syntect / pulldown-cmark (xtask `FORBIDDEN_DEPS`).
+2. **Source is the truth.** `rmark_doc::Source` is never normalized: line
+   endings, whitespace, tabs — every byte the user wrote stays. The block
+   tree is a derived read-only model; only the parser writes it.
+3. **All changes land via branch → PR → squash-merge**, and only after the
+   user has verified the result. Never commit directly on `main`.
+4. Commit messages carry **no AI attribution** of any kind; squash merges
+   concatenate bodies, so trailers multiply.
+5. **Code comments are English**; docs under `docs/` may be Chinese.
+6. **Doc audit after every major task**: usage docs + spec amendment +
+   AGENTS.md stay truthful when an interface changes.
+7. Constructors are **target-gated** (`new_native` / `new_wasm` under
+   `#[cfg(target_arch = "wasm32")]`), not feature-gated; wasm callbacks are
+   not `Send`.
+8. `register_font_data`'s bytes are never cloned — the font stack keeps
+   them as an `Arc`-backed `peniko::Blob`.
+9. Unit tests live in `src/<module>_tests.rs` (mounted via
+   `#[cfg(test)] #[path = "..."] mod`), integration tests in `crates/<x>/tests/`.
+   The ratchet refuses in-file `#[cfg(test)]` blocks over 300 lines.
+10. `cargo xtask layers` and `cargo xtask ratchet` must pass on every change.
+
+## Commands
+
+```bash
+cargo test -j 2 --workspace      # -j 2 on this machine (link.exe 1102 above that)
+cargo test -p rmark-layout       # crate-scoped
+cargo clippy --no-deps           # lint target crates, not deps
+cargo bench -p rmark-parser -p rmark-layout   # criterion benches; baseline docs/design/perf-baseline.md
+cargo xtask layers               # layer rule (table in xtask/src/layers.rs)
+cargo xtask ratchet              # size/in-file-test/clippy stock may only shrink
+cargo xtask ratchet --update     # re-baseline after a deliberate shrink
+```
+
+## Architecture
+
+| Layer | Crate | Role |
+|---|---|---|
+| 1 data | `rmark-doc` | `Source` (truth) + derived tree + coordinates |
+| 1 data | `rmark-theme` | pure-data theme tokens, semantic code colors |
+| 2 parse | `rmark-parser` | pulldown-cmark → `Document` (single entry) |
+| 2 highlight | `rmark-highlight` | `(lang, code) -> semantic spans`; syntect behind a feature |
+| 3 layout | `rmark-layout` | flatten → shape_line → first-fit break → blocks → geometry + digest |
+| 3 render | `rmark-renderer` | `DocumentLayout` → `imaging::record::Scene` + chrome |
+| 5 facade | `rmark-component` | `MarkdownComponent` (read-only phase 1) |
+| 5 facade | `rmark-export` | `to_html` / `render_to_scene` (peer of component) |
+| dev | `rmark-corpus` | deterministic markdown corpus for tests/benches |
+| dev | `xtask` | layers/ratchet rule enforcement |
+
+Machine-checked: `cargo xtask layers`. Full layer table and rules:
+`xtask/src/layers.rs`. Design authority: spec §5.1.
+
+## Task Routing
+
+Read the matching file BEFORE working in an area:
+
+| Task area | Read first |
+|---|---|
+| Architecture questions / any design ruling | docs/superpowers/specs/2026-12-29-rmark-architecture-design.md (the spec) |
+| Architecture overview / perf baseline | docs/design/01-architecture-overview.md · docs/design/perf-baseline.md |
+| What to build next (kernel) | docs/superpowers/plans/2026-12-29-rmark-core-pipeline.md (Plan A — kernel DONE; adapters are Plan B/C) |
+| Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
+| office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
+| Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
+
+## Environment Gotchas (this dev machine)
+
+- Workspace-level `cargo test` needs `-j 2` (link.exe error 1102 above that).
+- clippy needs `--no-deps` (dies in the dependency stage otherwise).
+- PATH `npm` is 6.14.9, shadowing node's bundled npm 11 — lockfile
+  operations must use the bundled npm (matters when the web line lands).
+- `py -3.1` is the launcher for Python 3.14; bare `python`/`pip` on PATH is
+  Cygwin 2.7 — NEVER bare `pip`.
+- Golden tests use `FontLoader::new_wasm()` + committed font subsets, so
+  they never read system fonts and never skip on a bare machine.

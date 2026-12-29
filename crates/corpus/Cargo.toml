@@ -1,0 +1,6 @@
+[package]
+name = "rmark-corpus"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Deterministic markdown test/benchmark corpus generators (dev-only)."

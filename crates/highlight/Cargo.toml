@@ -1,0 +1,18 @@
+[package]
+name = "rmark-highlight"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Semantic style spans for code blocks; syntect/two-face live here."
+
+[features]
+default = ["syntax-highlighting"]
+syntax-highlighting = ["dep:syntect", "dep:two-face"]
+
+[dependencies]
+# syntect 5 has no `load` feature (plan listed it); dump-load covers
+# two-face's dump loading, parsing + regex-fancy cover the engine.
+syntect = { workspace = true, optional = true, features = ["regex-fancy", "parsing", "dump-load"] }
+# two-face's default is `syntect-onig` (onig_sys cannot build for wasm32);
+# `syntect-fancy` selects the fancy-regex backend instead.
+two-face = { workspace = true, optional = true, default-features = false, features = ["syntect-fancy"] }

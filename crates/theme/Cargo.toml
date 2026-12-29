@@ -1,0 +1,12 @@
+[package]
+name = "rmark-theme"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Pure-data theme tokens with GitHub-style light/dark defaults."
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

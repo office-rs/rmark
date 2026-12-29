@@ -1,0 +1,72 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/corpus",
+    "crates/doc",
+    "crates/parser",
+    "crates/theme",
+    "crates/highlight",
+    "crates/layout",
+    "crates/renderer",
+    "crates/component",
+    "crates/export",
+    # Workspace rule enforcement (`cargo xtask layers` / `ratchet`); never shipped.
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+# Serialization (theme tokens are pure data; digest manifests).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Markdown parsing: 0.13.x for `into_offset_iter()` source byte ranges
+# (spec §3). Default features off; "html" restores the fragment writer
+# that `rmark_parser::to_html` / `rmark-export` pass through.
+pulldown-cmark = { version = "0.13.4", default-features = false, features = ["html"] }
+# Shared Rust font stack, consumed by rev like the rest of the family.
+office-rs-fonts = { git = "https://github.com/office-rs/fonts.git", rev = "0d2a6dac153007e42f88818de2efd7d5beb7a85e" }
+# Linebender ecosystem
+peniko = "0.6.1"
+kurbo = "0.13.1"
+# Scene IR (spec §5.5): renderer produces it, adapters replay it.
+imaging = "0.0.1"
+# Bitmap decoding for the image pipeline (spec §5.8): PNG/JPEG/GIF
+# first-frame/WebP/BMP; SVG is a later-phase vector path.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# Syntax highlighting (spec §5.7): fancy-regex backend compiles to wasm32;
+# default syntax/theme dumps stay OFF — two-face supplies the slim set.
+# two-face's own default is syntect-onig (onig_sys cannot build for
+# wasm32), so its defaults come off here and rmark-highlight selects
+# the `syntect-fancy` feature.
+syntect = { version = "5", default-features = false }
+two-face = { version = "0.4", default-features = false }
+# Benchmarks only (dev-dependency of the parser/layout crates).
+criterion = { version = "0.5", default-features = false }
+# Monotonic clock on wasm (`Instant` has no wasm32 binding).
+web-time = "1"
+
+# Workspace members (path deps; keys match package names).
+rmark-corpus = { path = "crates/corpus" }
+rmark-doc = { path = "crates/doc" }
+rmark-parser = { path = "crates/parser" }
+rmark-theme = { path = "crates/theme" }
+rmark-highlight = { path = "crates/highlight" }
+rmark-layout = { path = "crates/layout" }
+rmark-renderer = { path = "crates/renderer" }
+rmark-component = { path = "crates/component" }
+rmark-export = { path = "crates/export" }
+
+# Wasm profile: selected only by wasm-pack in a later plan; native hosts
+# keep the default [profile.release] codegen. opt-level "2" over "z" —
+# download-size savings do not justify the 2-5x CPU regression on
+# shaping/layout (same ruling as rword). Fat LTO + single codegen unit +
+# panic=abort from the original probe.
+[profile.release-wasm]
+inherits = "release"
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
