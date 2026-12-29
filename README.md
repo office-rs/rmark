@@ -7,11 +7,11 @@ web 双目标逐像素一致；源码即真相，保真优先于一切。
 
 ## 当前状态
 
-**Phase 1 无头内核已落地**（[计划](docs/superpowers/plans/2026-12-29-rmark-core-pipeline.md)）：
-`Source` → pulldown-cmark 解析 → 排版（`office_rs_fonts::shape_line` + 极简
-first-fit 断行器）→ 带源码映射的 `DocumentLayout` → `imaging::record::Scene`，
-配黄金摘要锁定排版结果（native 复跑摘要恒定，改排版必须显式重基线）。
-adapter（web / xilem / gpui）按 Plan B / C 陆续到来。
+**Phase 1 无头内核已落地**：`Source` → pulldown-cmark 解析 → 排版
+（`office_rs_fonts::shape_line` + 极简 first-fit 断行器）→ 带源码映射的
+`DocumentLayout` → `imaging::record::Scene`，配黄金摘要锁定排版结果
+（native 复跑摘要恒定，改排版必须显式重基线）。adapter（web / xilem /
+gpui）按 Plan B / C 陆续到来。
 
 ## 跑测试 / 基准
 

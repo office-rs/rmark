@@ -80,7 +80,7 @@ Read the matching file BEFORE working in an area:
 |---|---|
 | Architecture questions / any design ruling | docs/superpowers/specs/2026-12-29-rmark-architecture-design.md (the spec) |
 | Architecture overview / perf baseline | docs/design/01-architecture-overview.md · docs/design/perf-baseline.md |
-| What to build next (kernel) | docs/superpowers/plans/2026-12-29-rmark-core-pipeline.md (Plan A — kernel DONE; adapters are Plan B/C) |
+| Next work | Plan A (headless kernel) is DONE and merged; next: Plan B/C adapters, plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |

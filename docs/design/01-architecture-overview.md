@@ -1,6 +1,6 @@
 # rmark 架构总览
 
-> Phase 0/1 无头内核落地后的稳定文档。设计权威：`docs/superpowers/specs/2026-12-29-rmark-architecture-design.md`（r3 + 附录 B）；落地过程：`docs/superpowers/plans/2026-12-29-rmark-core-pipeline.md`。
+> Phase 0/1 无头内核落地后的稳定文档。设计权威：`docs/superpowers/specs/2026-12-29-rmark-architecture-design.md`（r3 + 附录 B）。
 
 ## 定位
 
