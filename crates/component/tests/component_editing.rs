@@ -97,9 +97,11 @@ fn revisions(c: &mut MarkdownComponent) -> Arc<Mutex<Vec<u64>>> {
 }
 
 #[test]
-fn editable_switches_to_source_and_reports_caret() {
+fn editable_keeps_mode_and_reports_caret() {
     let mut c = editor("abc");
-    assert_eq!(c.mode(), rmark_component::Mode::Source);
+    // F-6: turning editable leaves the layout mode alone (the helper's
+    // default is Rendered); the caret is reported as before.
+    assert_eq!(c.mode(), rmark_component::Mode::Rendered);
     let caret = c.caret_rect().expect("caret after render");
     let expected = c.rect_of(0).expect("rect of 0");
     assert_eq!(caret.x0, expected.x0);
@@ -245,6 +247,13 @@ fn shift_arrows_extend_and_ctrl_arrow_moves_by_word() {
 #[test]
 fn up_down_move_by_visual_line() {
     let mut c = editor("aaa\nbbb\nccc");
+    // Rendered mode lays paragraphs with margins between them, so a
+    // half-row probe across a paragraph boundary is ambiguous; this pins
+    // the source-mode line motion (F-6 keeps editing mode-independent —
+    // the other tests here exercise it in the default Rendered mode).
+    c.set_mode(rmark_component::Mode::Source);
+    let mut t = RecordingTarget { scenes: 0 };
+    c.render(&mut t);
     c.set_cursor(5); // middle of the second line
     key_down(&mut c, Key::Up, Modifiers::default());
     let up = c.cursor();
@@ -416,10 +425,10 @@ fn rejected_edits_leave_the_source_untouched() {
     assert!(!c.apply(rmark_component::TextEdit::insert(1, "x")));
     assert_eq!(c.source().text(), "中文");
     assert!(!c.is_dirty());
-    // edits only apply in source mode
+    // F-6: once editable, edits apply in every mode — Rendered included.
     c.set_mode(rmark_component::Mode::Rendered);
-    assert!(!c.apply(rmark_component::TextEdit::insert(0, "x")));
-    assert_eq!(c.source().text(), "中文");
+    assert!(c.apply(rmark_component::TextEdit::insert(0, "x")));
+    assert_eq!(c.source().text(), "x中文");
 }
 
 #[test]

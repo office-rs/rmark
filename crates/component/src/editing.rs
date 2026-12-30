@@ -2,7 +2,7 @@
 //! E-10/E-11), behind the `editing` feature. Source is the truth: every
 //! edit is a `TextEdit` against `rmark_doc::Source`'s text —
 //! `replace_range` → rebuilt `Source` (fresh line index) → full reparse →
-//! source-mode relayout → scene dirty. The editor holds no text.
+//! relayout in the current mode → scene dirty. The editor holds no text.
 
 use crate::config::{Instant, Modifiers};
 use crate::event::Key;
@@ -12,7 +12,6 @@ use rmark_editor::{
     apply_edit, line_end, line_start, next_char, next_word_start, prev_char, prev_word_start,
     GroupKind, History, TextEdit,
 };
-use rmark_layout::Mode;
 
 /// Blink period and undo coalescing window (appendix E-4/E-6), in ms.
 const BLINK_MS: u64 = 500;
@@ -66,7 +65,7 @@ impl EditState {
 }
 
 /// `pos` clamped into the text and snapped back onto a char boundary.
-fn clamp_boundary(text: &str, pos: usize) -> usize {
+pub(crate) fn clamp_boundary(text: &str, pos: usize) -> usize {
     let mut p = pos.min(text.len());
     while p > 0 && !text.is_char_boundary(p) {
         p -= 1;
@@ -84,7 +83,9 @@ impl MarkdownComponent {
     }
 
     pub(crate) fn apply_kind(&mut self, edit: TextEdit, kind: GroupKind) -> bool {
-        if self.config.mode != Mode::Source {
+        // F-6: once editable, edits apply in every layout mode — the edit
+        // state (set_editable) is the only gate.
+        if !self.is_editable() {
             return false;
         }
         let mut text = self.doc.text().to_owned();
@@ -114,6 +115,7 @@ impl MarkdownComponent {
         self.update_layout();
         self.scroll_to_caret();
         self.fire_caret_change();
+        self.fire_format_change();
         true
     }
 
@@ -337,6 +339,7 @@ impl MarkdownComponent {
         self.update_layout();
         self.scroll_to_caret();
         self.fire_caret_change();
+        self.fire_format_change();
         true
     }
 
@@ -414,7 +417,7 @@ impl MarkdownComponent {
 }
 
 /// An edit / caret landing makes the caret visible and restarts the blink.
-fn reset_blink(state: &mut EditState) {
+pub(crate) fn reset_blink(state: &mut EditState) {
     state.caret_visible = true;
     state.next_blink_ms = state.now_ms() + BLINK_MS;
 }

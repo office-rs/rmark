@@ -2,6 +2,8 @@
 //! Owns the document, the layout engine, the scene and the three-layer
 //! dirty state; hosts forward events and paint through `RenderTarget`.
 
+#[cfg(feature = "editing")]
+use crate::callbacks::OnFormatChangeCallback;
 use crate::callbacks::OutlineItem;
 use crate::callbacks::{
     OnCaretChangeCallback, OnChangeCallback, OnImageStateChangeCallback, OnLayoutCompleteCallback,
@@ -50,6 +52,9 @@ pub struct MarkdownComponent {
     on_layout_complete: Option<OnLayoutCompleteCallback>,
     pub(crate) on_pointer_cursor: Option<OnPointerCursorCallback>,
     pub(crate) on_caret_change: Option<OnCaretChangeCallback>,
+    /// Format-state reports under the caret / selection (editing feature).
+    #[cfg(feature = "editing")]
+    pub(crate) on_format_change: Option<OnFormatChangeCallback>,
     /// Whether the host currently reports focus (chrome + blink gate).
     pub(crate) focused: bool,
     /// Editing state, present exactly while editable (appendix E-2).
@@ -111,6 +116,8 @@ impl MarkdownComponent {
             on_layout_complete: None,
             on_pointer_cursor: None,
             on_caret_change: None,
+            #[cfg(feature = "editing")]
+            on_format_change: None,
             focused: false,
             #[cfg(feature = "editing")]
             editing: None,
@@ -146,8 +153,9 @@ impl MarkdownComponent {
         self.scene_needs_paint = true;
     }
 
-    /// Turn editing on/off (appendix E-2): `true` creates the edit state
-    /// and switches to source mode; `false` drops history and preedit.
+    /// Turn editing on/off (appendix E-2, F-6): `true` creates the edit
+    /// state — the layout mode stays untouched, an editable component
+    /// accepts edits in every mode; `false` drops history and preedit.
     /// Without the `editing` feature this stays `false` (the Plan A
     /// contract — the methods above simply do not exist there).
     #[cfg(feature = "editing")]
@@ -156,7 +164,6 @@ impl MarkdownComponent {
             if self.editing.is_none() {
                 self.editing = Some(crate::editing::EditState::new());
             }
-            self.set_mode(Mode::Source);
         } else {
             self.editing = None;
             if let Some(cb) = &self.on_caret_change {
@@ -392,6 +399,10 @@ impl MarkdownComponent {
         if let Some(cb) = &self.on_selection_change {
             cb(self.selection.clone());
         }
+        // Every selection move (clicks, drags, keyboard, collapse) is a
+        // format-state move; edits fire separately after their caret report.
+        #[cfg(feature = "editing")]
+        self.fire_format_change();
     }
 
     pub fn select_all(&mut self) {
@@ -498,6 +509,13 @@ impl MarkdownComponent {
     /// a read-only host can watch `None → Some` when editing turns on.
     pub fn on_caret_change(&mut self, cb: OnCaretChangeCallback) {
         self.on_caret_change = Some(cb);
+    }
+
+    /// Format-state reports under the caret / selection (editing feature).
+    /// Fired on selection moves and after edits / undo / redo / transforms.
+    #[cfg(feature = "editing")]
+    pub fn on_format_change(&mut self, cb: OnFormatChangeCallback) {
+        self.on_format_change = Some(cb);
     }
 
     // ----- events -----

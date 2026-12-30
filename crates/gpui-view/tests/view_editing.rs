@@ -98,7 +98,7 @@ fn ctrl_v_pastes_clipboard_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn set_editable_switches_to_source_mode(cx: &mut TestAppContext) {
+fn set_editable_keeps_mode_and_types_in_rendered(cx: &mut TestAppContext) {
     let window = cx.update(|cx| {
         cx.open_window(Default::default(), |_, cx| {
             cx.new(|cx| MarkdownGpuiView::new(MarkdownConfig::default(), cx))
@@ -120,7 +120,15 @@ fn set_editable_switches_to_source_mode(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert!(ok);
-    assert_eq!(mode, Mode::Source, "editable switches to source mode");
+    // F-6: turning editable leaves the layout mode alone — editing works
+    // in every mode.
+    assert_eq!(mode, Mode::Rendered, "editable keeps the current mode");
+    vcx.simulate_keystrokes("b");
+    assert_eq!(
+        source(&window, &mut vcx),
+        "b",
+        "typing lands in Rendered mode"
+    );
 
     // off again: the verbs stay callable, editing is refused, keys are inert
     window
@@ -128,6 +136,10 @@ fn set_editable_switches_to_source_mode(cx: &mut TestAppContext) {
             assert!(view.set_editable(false, cx));
         })
         .unwrap();
-    vcx.simulate_keystrokes("b");
-    assert_eq!(source(&window, &mut vcx), "", "no insertion once read-only");
+    vcx.simulate_keystrokes("c");
+    assert_eq!(
+        source(&window, &mut vcx),
+        "b",
+        "no insertion once read-only"
+    );
 }

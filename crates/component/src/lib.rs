@@ -12,6 +12,8 @@ mod input;
 pub mod markdown_component;
 pub mod render_target;
 pub mod selection;
+#[cfg(feature = "editing")]
+mod transform;
 
 pub use callbacks::{OutlineItem, PointerCursor};
 pub use config::{Duration, FrameNeed, Instant, MarkdownConfig, Modifiers, Progressive};
@@ -21,6 +23,11 @@ pub use markdown_component::MarkdownComponent;
 pub use render_target::RenderTarget;
 #[cfg(feature = "editing")]
 pub use rmark_editor::TextEdit;
+#[cfg(feature = "editing")]
+pub use transform::{FormatState, ListKindState, Transform};
+
+#[cfg(feature = "editing")]
+pub use callbacks::OnFormatChangeCallback;
 
 #[cfg(test)]
 #[path = "images_tests.rs"]

@@ -3,8 +3,13 @@
 //! impossible there) — two bound modules under `#[cfg(target_arch)]`,
 //! rword's callbacks.rs pattern.
 
+#[cfg(feature = "editing")]
+use crate::transform::FormatState;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cb_bound {
+    #[cfg(feature = "editing")]
+    use super::FormatState;
     use super::{OutlineItem, PointerCursor};
     use crate::event::LinkTarget;
     use crate::images::ImageState;
@@ -23,10 +28,15 @@ pub(crate) mod cb_bound {
     /// never fires it; scrolling is reported through the per-frame reposition
     /// path, not this callback.
     pub type OnCaretChangeCallback = Box<dyn Fn(Option<Rect>) + Send>;
+    /// The formatting under the caret / selection (editing feature).
+    #[cfg(feature = "editing")]
+    pub type OnFormatChangeCallback = Box<dyn Fn(&FormatState) + Send>;
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod cb_bound {
+    #[cfg(feature = "editing")]
+    use super::FormatState;
     use super::{OutlineItem, PointerCursor};
     use crate::event::LinkTarget;
     use crate::images::ImageState;
@@ -45,6 +55,9 @@ pub(crate) mod cb_bound {
     /// never fires it; scrolling is reported through the per-frame reposition
     /// path, not this callback.
     pub type OnCaretChangeCallback = Box<dyn Fn(Option<Rect>)>;
+    /// The formatting under the caret / selection (editing feature).
+    #[cfg(feature = "editing")]
+    pub type OnFormatChangeCallback = Box<dyn Fn(&FormatState)>;
 }
 
 pub use cb_bound::*;
