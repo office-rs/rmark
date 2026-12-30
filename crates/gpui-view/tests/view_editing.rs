@@ -9,7 +9,8 @@
 
 use gpui::{prelude::*, TestAppContext, VisualTestContext};
 use rmark_component::{MarkdownConfig, Mode};
-use rmark_gpui_view::MarkdownGpuiView;
+use rmark_gpui_view::{GpuiMarkdownHandle, MarkdownGpuiEvent, MarkdownGpuiView};
+use std::sync::{Arc, Mutex};
 
 fn editable_window(cx: &mut TestAppContext) -> gpui::WindowHandle<MarkdownGpuiView> {
     cx.update(|cx| {
@@ -38,6 +39,20 @@ fn source(window: &gpui::WindowHandle<MarkdownGpuiView>, vcx: &mut VisualTestCon
     window
         .update(vcx, |view, _, _| view.component.source().text().to_string())
         .unwrap()
+}
+
+/// Load `text` and park the caret at its end (source byte offset).
+fn load_at_caret(
+    window: &gpui::WindowHandle<MarkdownGpuiView>,
+    vcx: &mut VisualTestContext,
+    text: &str,
+) {
+    window
+        .update(vcx, |view, _, cx| {
+            view.load_source(text, cx);
+            view.component.set_cursor(text.len());
+        })
+        .unwrap();
 }
 
 #[gpui::test]
@@ -142,4 +157,99 @@ fn set_editable_keeps_mode_and_types_in_rendered(cx: &mut TestAppContext) {
         "b",
         "no insertion once read-only"
     );
+}
+
+#[gpui::test]
+fn tab_in_list_item_indents_and_view_keeps_focus(cx: &mut TestAppContext) {
+    let window = editable_window(cx);
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    focus(&window, &mut vcx);
+    load_at_caret(&window, &mut vcx, "- a");
+
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        source(&window, &mut vcx),
+        "  - a",
+        "tab indents the list item — and nothing else lands"
+    );
+    vcx.simulate_keystrokes("b");
+    assert_eq!(
+        source(&window, &mut vcx),
+        "  - ab",
+        "focus stays with the view: 'b' typed after tab lands here"
+    );
+}
+
+#[gpui::test]
+fn bold_verb_wraps_and_emits_format_changed(cx: &mut TestAppContext) {
+    let window = editable_window(cx);
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    focus(&window, &mut vcx);
+
+    let (handle, entity) = window
+        .update(&mut vcx, |_view, _, cx| {
+            (GpuiMarkdownHandle::new(cx.entity()), cx.entity())
+        })
+        .unwrap();
+    let events: Arc<Mutex<Vec<MarkdownGpuiEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    cx.update(|cx| {
+        let sink = Arc::clone(&events);
+        cx.subscribe(&entity, move |_, event: &MarkdownGpuiEvent, _| {
+            sink.lock().unwrap().push(event.clone());
+        })
+        .detach();
+    });
+
+    cx.update(|cx| {
+        handle.load_source("hello", cx);
+        entity.update(cx, |view, _| view.component.set_selection(Some(0..5)));
+    });
+    let ok = cx.update(|cx| handle.bold(cx));
+    assert!(ok, "bold applied to the selection");
+    assert_eq!(source(&window, &mut vcx), "**hello**", "selection wrapped");
+
+    let captured = events.lock().unwrap().clone();
+    assert!(
+        captured
+            .iter()
+            .any(|e| matches!(e, MarkdownGpuiEvent::FormatChanged(s) if s.bold)),
+        "expected FormatChanged {{ bold: true }}, got {captured:?}"
+    );
+}
+
+#[gpui::test]
+fn enter_continues_list_in_live_preview(cx: &mut TestAppContext) {
+    let window = editable_window(cx);
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    focus(&window, &mut vcx);
+    window
+        .update(&mut vcx, |view, _, cx| {
+            view.set_mode(Mode::LivePreview, cx);
+        })
+        .unwrap();
+    load_at_caret(&window, &mut vcx, "- a");
+
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        source(&window, &mut vcx),
+        "- a\n- ",
+        "enter continues the list, exactly one newline channel"
+    );
+}
+
+#[gpui::test]
+fn format_state_reflects_heading(cx: &mut TestAppContext) {
+    let window = editable_window(cx);
+    let handle = window
+        .update(cx, |_view, _, view_cx| {
+            GpuiMarkdownHandle::new(view_cx.entity())
+        })
+        .unwrap();
+
+    cx.update(|cx| {
+        handle.load_source("## h", cx);
+        handle.set_cursor(3, cx);
+        let state = handle.format_state(cx);
+        assert_eq!(state.heading, Some(2), "caret on '## h' reports heading 2");
+    });
 }

@@ -14,7 +14,8 @@ host (gpui-app) ──► MarkdownGpuiView (Entity + Render)
                        │    ⑥ gpui_sink::replay(cmds, &mut FontCache, origin)
                        │    ⑦ needs_frame() != None → request_animation_frame
                        └── events_surface.rs: 7 callbacks → EventQueue → emit
-GpuiMarkdownHandle: entity verbs (load/theme/mode/anchor/copy), no command queue
+GpuiMarkdownHandle: entity verbs (load/theme/mode/anchor/copy/editing,
+Transform verbs), no command queue
 ```
 
 ## Read-only adapter face
@@ -48,5 +49,12 @@ GpuiMarkdownHandle: entity verbs (load/theme/mode/anchor/copy), no command queue
   events.rs, events_surface.rs, view.rs}`; deltas per appendix D-3/D-5
   (no IME bridge, no clipboard port, no zoom, no caret blink, on-demand
   frames instead of focus-driven rAF).
+- Tab stays in the editor (Plan E task 9): gpui has no built-in focus
+  traversal (`focus_next`/`focus_prev` are host-bound actions), so while
+  editable the div's `on_key_down` forwards `Key::Tab` with full
+  modifiers and stops propagation — a surviving tab/enter keystroke
+  falls through to the input-handler channel with its `key_char`
+  ("\t"/"\n") and would double-insert. Keymap bindings dispatch BEFORE
+  key listeners, so a host that binds "tab" to an action still steals it.
 - Tests use the committed golden font subsets; the headless text system
   is a stub, so font tests prove the cache contract, not glyph rendering.

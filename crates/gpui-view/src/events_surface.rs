@@ -4,6 +4,8 @@
 //! `MarkdownElement::paint` drains it into `cx.emit` at the start of every
 //! frame so subscribed hosts see state changes before the frame's UI.
 
+#[cfg(feature = "editing")]
+use rmark_component::FormatState;
 use rmark_component::{ImageState, LinkTarget, MarkdownComponent, OutlineItem, PointerCursor};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -29,6 +31,11 @@ pub enum MarkdownGpuiEvent {
     /// The caret rectangle moved (viewport coordinates; `None` while
     /// hidden). Blinking never fires it.
     CaretChanged(Option<rmark_component::LayoutRect>),
+    /// The formatting under the caret / across the selection changed
+    /// (Plan E task 9); toolbar-style hosts toggle buttons off this.
+    /// Editing-only: the payload type is editing-gated.
+    #[cfg(feature = "editing")]
+    FormatChanged(FormatState),
 }
 
 /// The shared callback → paint drain queue.
@@ -61,7 +68,7 @@ impl EventQueue {
     }
 }
 
-/// Wire the seven component callbacks into `queue`.
+/// Wire all component callbacks into `queue`.
 pub fn install_surface_callbacks(component: &mut MarkdownComponent, queue: Arc<EventQueue>) {
     component.on_change({
         let queue = queue.clone();
@@ -106,4 +113,13 @@ pub fn install_surface_callbacks(component: &mut MarkdownComponent, queue: Arc<E
         let queue = queue.clone();
         Box::new(move |rect| queue.push(MarkdownGpuiEvent::CaretChanged(rect)))
     });
+    #[cfg(feature = "editing")]
+    {
+        component.on_format_change({
+            let queue = queue.clone();
+            Box::new(move |state: &FormatState| {
+                queue.push(MarkdownGpuiEvent::FormatChanged(state.clone()));
+            })
+        });
+    }
 }

@@ -22,8 +22,10 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Style, Window,
 };
 use imaging::record;
+#[cfg(feature = "editing")]
+use rmark_component::{FormatState, Transform};
 use rmark_component::{
-    FrameNeed, ImageInbox, InboxImageLoader, MarkdownComponent, MarkdownConfig,
+    FrameNeed, ImageInbox, InboxImageLoader, MarkdownComponent, MarkdownConfig, Mode,
     MouseButton as KernelMouseButton, RenderTarget, ViewEvent,
 };
 
@@ -190,6 +192,30 @@ impl MarkdownGpuiView {
         true
     }
 
+    /// Switch the layout mode (spec §5.4: Rendered / Source / LivePreview).
+    pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.component.set_mode(mode);
+        cx.notify();
+    }
+
+    /// Run a structured transform against the current selection / caret
+    /// (Plan E task 4); the post-apply callbacks (Changed / FormatChanged)
+    /// ride the event queue into the next frame's emit. Returns false when
+    /// the component refuses (not editable, no target).
+    #[cfg(feature = "editing")]
+    pub fn execute(&mut self, t: Transform, cx: &mut Context<Self>) -> bool {
+        let ok = self.component.execute(t);
+        cx.notify();
+        ok
+    }
+
+    /// The formatting under the caret / across the selection (Plan E
+    /// task 4) — a pure read, no repaint.
+    #[cfg(feature = "editing")]
+    pub fn format_state(&self) -> FormatState {
+        self.component.format_state()
+    }
+
     /// Drain the image inbox (responses queued by the previous render) —
     /// the element calls this right after recording, and the next frame
     /// lays with the images (appendix D-6).
@@ -314,6 +340,21 @@ impl gpui::Render for MarkdownGpuiView {
                     // input-handler channel owns characters.
                     if let Some(ev) = events::key_down(event) {
                         this.handle_view_event(ev, cx);
+                        // While editable the kernel owns every named key
+                        // forwarded above (Tab indents, Enter continues a
+                        // list, Shift+Tab/Shift+Enter ride the modifiers).
+                        // Stop propagation so the keystroke never falls
+                        // through to the input-handler channel — a
+                        // surviving tab/enter keystroke carries key_char
+                        // ("\t"/"\n") and would double-insert on top of
+                        // the kernel's edit (task E-9). gpui itself never
+                        // moves focus on Tab (focus_next/focus_prev are
+                        // host-bound actions, not built-in traversal), so
+                        // consuming the event here also keeps the view
+                        // focused. Read-only leaves propagation untouched.
+                        if this.component.is_editable() {
+                            cx.stop_propagation();
+                        }
                     }
                 }),
             )

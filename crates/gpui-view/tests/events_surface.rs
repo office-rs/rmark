@@ -2,9 +2,7 @@
 //! shared queue (drained into `cx.emit` at paint start).
 
 use rmark_component::{MarkdownComponent, MarkdownConfig, RenderTarget};
-use rmark_gpui_view::events_surface::{
-    EventQueue, MarkdownGpuiEvent, install_surface_callbacks,
-};
+use rmark_gpui_view::events_surface::{install_surface_callbacks, EventQueue, MarkdownGpuiEvent};
 use std::sync::Arc;
 
 /// Presentation target that replays into a throwaway sink (recording the
@@ -41,21 +39,35 @@ fn callbacks_route_to_queue() {
         "expected OutlineChanged, got {events:?}"
     );
 
-    // Selection echoes both ways without loss or duplication.
+    // Selection echoes both ways without loss or duplication; a selection
+    // move also fires the format report (task 9), parked behind the same
+    // queue.
     component.set_selection(Some(2..4));
-    assert_eq!(
-        queue.drain(),
-        vec![MarkdownGpuiEvent::SelectionChanged(Some(2..4))]
+    let events = queue.drain();
+    assert!(
+        events.contains(&MarkdownGpuiEvent::SelectionChanged(Some(2..4))),
+        "expected SelectionChanged(Some(2..4)), got {events:?}"
+    );
+    #[cfg(feature = "editing")]
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, MarkdownGpuiEvent::FormatChanged(_))),
+        "a selection move reports the format state, got {events:?}"
     );
     component.set_selection(None);
-    assert_eq!(
-        queue.drain(),
-        vec![MarkdownGpuiEvent::SelectionChanged(None)]
+    assert!(
+        queue
+            .drain()
+            .contains(&MarkdownGpuiEvent::SelectionChanged(None)),
+        "expected SelectionChanged(None)"
     );
     component.set_selection(Some(5..9));
-    assert_eq!(
-        queue.drain(),
-        vec![MarkdownGpuiEvent::SelectionChanged(Some(5..9))]
+    assert!(
+        queue
+            .drain()
+            .contains(&MarkdownGpuiEvent::SelectionChanged(Some(5..9))),
+        "expected SelectionChanged(Some(5..9))"
     );
     assert!(queue.drain().is_empty(), "drain empties the queue");
 }
