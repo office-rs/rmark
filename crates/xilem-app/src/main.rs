@@ -47,6 +47,10 @@ struct AppState {
     selection_len: usize,
     /// Mode mirror for the toolbar label (set at open/mode toggle).
     mode: rmark_component::Mode,
+    /// Editing toggle mirror (Plan D; on = source mode, text accepted).
+    editable: bool,
+    /// The revision the host last marked saved (dirty = revision != this).
+    saved_revision: u64,
     /// Dark theme toggle for the toolbar label.
     dark: bool,
     /// Status line text (layout-complete progress, errors).
@@ -57,7 +61,7 @@ struct AppState {
 
 /// Built-in starter document so the window is never empty.
 const SAMPLE: &str = "# rmark xilem 示例\n\n\
-    这是一个 **只读** markdown 查看器参考宿主。\n\n\
+    这是一个 markdown 参考宿主：工具条切换 **编辑 / 只读**（编辑仅在源码模式接受键盘文本）。\n\n\
     ## 列表\n\n- 第一项\n- 第二项\n  - 嵌套项\n- [ ] 任务项\n\n\
     ## 代码\n\n```rust\nfn main() {\n    println!(\"Hello rmark\");\n}\n```\n\n\
     ## 表格\n\n| 名称 | 数值 |\n|---|---|\n| A | 1 |\n| B | 2 |\n\n\
@@ -162,6 +166,8 @@ fn main() -> Result<(), xilem::winit::error::EventLoopError> {
         revision: 0,
         selection_len: 0,
         mode: rmark_component::Mode::Rendered,
+        editable: false,
+        saved_revision: 0,
         dark: false,
         status: "启动中".to_string(),
         image_base: None,

@@ -76,6 +76,9 @@ defineExpose({ showToast, loadText: async (text: string, name: string) => {
     <button data-testid="mode-toggle" @click="toggleMode">
       {{ rmark.mode.value === 'source' ? 'Rendered' : 'Source' }}
     </button>
+    <button data-testid="editable-toggle" @click="rmark.toggleEditable()">
+      {{ rmark.editable.value ? '只读' : '编辑' }}
+    </button>
     <button data-testid="theme-toggle" @click="toggleTheme">
       {{ theme === 'light' ? 'Dark' : 'Light' }}
     </button>
