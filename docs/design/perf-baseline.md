@@ -102,3 +102,51 @@ rmark 的门（Plan B Task 10 落数）：`full ≤ 9,687,331`、`view ≤ full`
   这 19 KB 是"只渲染用户也拿到了编辑的绘制代码"——若要压掉，需给
   layout/renderer 也加 `editing` 门（计划未列，留给 Plan E 的体积梳理）。
 - `view ≤ full` 仍成立（view 比 full 小 8 KB——编辑 API/管线的差量）。
+
+## 变换基线（Phase 2 Plan E，2026-12-31）
+
+命令：`cargo bench -p rmark-component --bench transform`（criterion，
+bench profile = 优化构建）。场景：1 MB markdown（与击键 bench 同一文档、
+同一源码模式、同一循环形状——select → execute → render → undo），文档
+中部一个词（5 字节选区）上 `execute(Transform::Bold)`。
+
+| 场景 | 本次实测（优化构建） | spec §6.2 目标 | 达标 |
+|---|---|---|---|
+| `transform/bold_1mb`（中位） | **1.686 s**（criterion 中位 1.6862 s；主区间 1.6818–1.7008 s；均值 1.691 s，σ=48.6 ms；n=100，2 个 mild 高位离群） | ≤ 16 ms | **未达标（~105×）** |
+
+### 如实说明
+
+- 数字与击键基线同量级（击键 2.059 s vs 变换 1.686 s）是**预期**的：两者
+  的循环里 99% 的成本是同一管线——施加后全量重解析 + 全量重排（源码模式
+  逐行 ~2.3 万行）+ 场景重建。`execute(Bold)` 本身（派发 + 两次插入的
+  `apply_edits`）是微秒级；变换不引入新的慢路径，但也被全量重排的阴影盖住。
+  行块缓存 / 只重排受影响行落地前，16 ms 对 1 MB 文档不可及（同击键基线
+  的结论）。
+- **口径**：criterion 中位数；bench profile（优化构建）；机器同上（中档
+  笔记本口径参考）。复跑：`cargo bench -p rmark-component --bench transform`。
+- 该 bench 有意**钉在源码模式**（`Mode::Source`），与击键基线同口径——
+  Plan D 时代 `set_editable(true)` 强制源码模式，Plan E（F-6）解除强制后，
+  默认 config 是 Rendered，bench 若不显式钉模式就会测到不同的东西（见下）。
+
+### 负债清单（Plan E 评审记账，2026-12-31）
+
+1. **渲染模式下 caret_rect 的回退探测是 O(doc 字节 × 每次查询)——可到
+   小时级**：`caret_rect` 对没有 rect 的插入符逐字节回退探测，每次探测是
+   一次 `DocumentLayout::rect_of`（对块列表线性扫描；行内是逐视觉行线性
+   扫描）。Task 6 落地时已知 End 路径的 `row_end_visible` 是 O(B²)（仅键
+   盘路径）；本任务实测同一 family 的更重一例：插入符落在无 rect 的偏移
+   上（大文档中部）时 `select`/光标回报单次调用可到分钟~小时级（实测
+   ~70 次探测/秒 × 百万字节级回退距离）。任务 11 的 bench 因此钉在源码
+   模式。修法方向：rect_of 按块 y 二分、回退探测按块跳。
+2. **单个巨型段落（无空行的 1 MB）排版几何在 ~10 万字节后截断**：任务 11
+   调试时实测（探针，未进 bench）——整篇一个段落的文档 `rect_of` 在约
+   10 万字节之后全部 miss（`shape_line`/Parley 路径的内部上限，未继续深
+   挖）。常规 markdown（段落间有空行）不触发；golden 语料也不含此形态。
+   记为已知边界：巨型段落的渲染/几何完整性未保证，待 Plan F 排期。
+3. **Task 1 留下的次要项**：`record_group` 的 `kind`/`caret_after`/`now_ms`
+   参数当前被忽略（签名对称保留；要按 kind 记元数据需先给 `Group` 加字
+   段）；`MarkerText` 表达不了有序+任务（`1. [ ]`）组合，有序任务变换需
+   另行处理盒标记（枚举文档已注）。
+4. Task 6 的其余 minors（不可见插入符处删除原始字节、Ctrl+词跨界落点、
+   `move_vertically` 的 60 步探测上限、`focus_moved` 一帧滞后）见该任务
+   报告，仍开放。

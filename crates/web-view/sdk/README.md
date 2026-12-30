@@ -158,10 +158,35 @@ const s = editor.formatState();
 ```
 
 Inline booleans aggregate "all" over the selection (every covered leaf
-must carry the property); `setMode('live-preview')` switches to the
-blend mode — the focused block lays out as source lines, everything
-else stays rendered (`setMode` also updates the instance's `mode`
-option).
+must carry the property; a mixed or missing `link` collapses to `null`).
+
+### Modes
+
+`mode` is a layout policy (`'rendered' | 'source' | 'live-preview'`);
+editing works in all three, and `setEditable(true)` no longer forces
+source mode. `setMode(mode)` switches at runtime (and updates the
+instance's `mode` option):
+
+- `'rendered'` — laid from the tree; editable = WYSIWYG.
+- `'source'` — one line per source row (the Plan D behavior,
+  unchanged).
+- `'live-preview'` — laid from the tree, but the FOCUS block (the
+  caret's or selection start's top-level block) lays out as source
+  lines; moving the focus between blocks re-lays only the two blocks.
+
+Editing semantics follow the mode. In `'rendered'` / `'live-preview'`
+the caret stops only on VISIBLE offsets — marker bytes (`**`, `- `,
+`> `) are never caret stops; Backspace/Delete delete one visible
+cluster and never eat markers (block-edge deletes join with the
+neighbor block, stripping its prefix); Enter continues the block
+(list items carry the marker, ordered numbering increments, quotes get
+`> `, empty item = exit the list; Shift+Enter = soft break); Tab
+indents a list item by marker width (Shift+Tab outdents; depth-0
+outdent drops the marker). Typing, IME commits and paste at an
+invisible caret snap to the nearest visible offset first. `'source'`
+keeps raw byte semantics: every offset stops the caret, Enter inserts
+one line ending, Backspace/Delete delete raw chars, Tab inserts
+line-style indent.
 
 - `editable: true` starts in source mode; every keystroke goes through
   the kernel (`RmarkEditor.init` resolves to an `RmarkEditor`).

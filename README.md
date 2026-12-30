@@ -7,8 +7,10 @@ web 双目标逐像素一致；源码即真相，保真优先于一切。
 
 ## 当前状态
 
-**Phase 1 全部落地 + Phase 2 Plan D（源码模式可编辑）落地**：内核 + Web +
-原生两线；编辑（Plan E 结构化变换 / Plan F 文件策略仍在后头）。`Source` →
+**Phase 2 Plan E 落地：实时预览 / 所见即所得**。Phase 1 全部落地 +
+Phase 2 Plan D（源码模式可编辑）落地：内核 + Web + 原生两线；结构化变
+换（加粗 / 列表 / 表格…）、三模式（Rendered / Source / LivePreview）与
+渲染模式编辑已就绪（Plan F 文件策略仍在后头）。`Source` →
 pulldown-cmark 解析 → 排版（`office_rs_fonts::shape_line` + 极简
 first-fit 断行器）→ 带源码映射的 `DocumentLayout` →
 `imaging::record::Scene`，配黄金摘要锁定排版结果（native 与 wasm 在
@@ -18,7 +20,9 @@ vello_cpu 回退、字体切片流、双入口）与参考宿主 `crates/web-app
 可用（设计见
 [docs/design/03-native-adapters.md](docs/design/03-native-adapters.md)）；
 编辑内核设计见
-[docs/design/04-editing-kernel.md](docs/design/04-editing-kernel.md)。
+[docs/design/04-editing-kernel.md](docs/design/04-editing-kernel.md)，
+结构化编辑设计见
+[docs/design/05-structured-editing.md](docs/design/05-structured-editing.md)。
 
 ## Live Demo
 
@@ -90,13 +94,49 @@ await editor.loadSource(markdown);
 [SDK README](crates/web-view/sdk/README.md)，web 线设计见
 [docs/design/02-web-sdk-and-adapters.md](docs/design/02-web-sdk-and-adapters.md)。
 
+## Structured Editing Quick Start（Plan E）
+
+三线同源：变换在组件上执行（一个 undo 组、块外字节不变），三线只是转发。
+设计见 [docs/design/05-structured-editing.md](docs/design/05-structured-editing.md)。
+
+web SDK（`RmarkEditor`，`initEditor` 拿到）：
+
+```ts
+editor.bold();                                  // 包 ** / 拆 **（按既有风格）
+editor.bulletList(); editor.heading(2);
+editor.insertTable(3, 2); editor.insertTableRow();
+const s = editor.formatState();                 // 工具栏按钮状态（"全部"语义）
+editor.onFormatChange((st) => syncToolbar(st));
+editor.setMode('live-preview');                 // 焦点块按源码排，其余渲染
+```
+
+xilem（命令队列 + 链式回调）：
+
+```rust
+let view = markdown::<AppState>(commands.clone())
+    .on_format_change(|state, fmt| state.fmt = Some(fmt));  // 工具栏开关
+commands.lock().unwrap().push(MarkdownCommand::Transform(
+    rmark_component::Transform::Bold,
+));
+commands.lock().unwrap().push(MarkdownCommand::SetMode(Mode::LivePreview));
+```
+
+gpui（`GpuiMarkdownHandle` 动词 + `FormatChanged` 事件）：
+
+```rust
+handle.bullet_list(cx);                     // 或 handle.bold(cx) / set_mode(..)
+cx.subscribe(&view, |this, _, event: &MarkdownGpuiEvent, cx| {
+    if let MarkdownGpuiEvent::FormatChanged(fmt) = event { this.sync_toolbar(fmt); }
+}).detach();
+```
+
 ## 跑测试 / 基准
 
 ```bash
 cargo test -j 2 --workspace   # 全量（-j 2 是本机 link.exe 的限制）
 cargo test -p rmark-layout --test golden   # 黄金摘要（RMARK_GOLDEN_UPDATE=1 显式重基线）
 node tools/digest-check.mjs   # wasm 侧黄金摘要对账（先 wasm-pack build，见该脚本）
-cargo bench -p rmark-parser -p rmark-layout
+cargo bench -p rmark-parser -p rmark-layout -p rmark-component
 ```
 
 分层与棘轮（CI 与本地同门）：`cargo xtask layers && cargo xtask ratchet &&

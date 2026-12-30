@@ -106,7 +106,8 @@ Read the matching file BEFORE working in an area:
 | Native adapter lines (xilem/gpui) design | docs/design/03-native-adapters.md |
 | Native adapter internals (contracts) | crates/gpui-view/AGENTS.md |
 | Editing kernel (Plan D) design | docs/design/04-editing-kernel.md |
-| Next work | Plans A–D are DONE (D on branch `editing-kernel`, pending the owner's manual IME acceptance + merge); next: Plan E (structured transforms, live preview), Plan F (`rmark-file`, formatting, external changes), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
+| Structured editing (transforms / three modes / FormatState, Plan E) design | docs/design/05-structured-editing.md |
+| Next work | Plans A–E are DONE (E: structured transforms + LivePreview + rendered-mode editing); next: Plan F (`rmark-file`, formatting, external changes), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
@@ -139,3 +140,12 @@ Read the matching file BEFORE working in an area:
   doc 部分 tests、web-view options.rs 等）——只 fmt 本任务触碰的文件
   （`rustfmt --edition 2021 <files>`），不要 `cargo fmt -p <crate>` 全 crate
   扫（会把漂移卷进提交）。
+- 变换改动必须跑表驱动测试的"块外字节不变"断言（inline_tests.rs /
+  block_tests.rs 的 property 断言）：任何变换只许写目标块内的字节，改
+  transform 内核后这些断言红了就是最小写入被破坏，先修变换再谈其他。
+- Tab 在原生线是焦点遍历键：xilem 线 masonry 在 widget 不 `set_handled`
+  时会把 Tab 抢走做焦点遍历（可编辑时必须 handled）；gpui 线要在可编辑时
+  `cx.stop_propagation()`，且宿主 keymap 绑定先于 listener 派发——只注册
+  listener 拦不住 keymap 已绑定的 Tab。改 Tab 语义两线都要跑各自的同名
+  测试（xilem `tab_in_list_item_indents_and_widget_keeps_focus` / gpui
+  `tab_in_list_item_indents_and_view_keeps_focus`）。
