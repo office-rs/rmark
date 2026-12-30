@@ -13,10 +13,14 @@ use std::ops::Range;
 
 /// Insert an empty row after the caret's table row (before that row's line
 /// terminator, so the new row joins the table); the caret moves into the
-/// new row's first cell.
+/// new row's first cell. A caret on the HEADER or the DELIMITER row
+/// targets the top of the body: the new row lands right after the
+/// delimiter line, keeping GFM header/delimiter adjacency (the usual
+/// editor behavior — asking for a row while editing the header adds a
+/// body row) instead of mangling the table on reparse.
 pub fn table_insert_row(doc: &Document, text: &str, at: usize) -> TransformResult {
     let at = clamp_at(at, text.len());
-    let Some((line, cols)) = caret_table_row(doc, text, at) else {
+    let Some((line, cols)) = insert_target_row(doc, text, at) else {
         return TransformResult::none_at(at);
     };
     let eol = dominant_eol(text);
@@ -161,14 +165,21 @@ pub fn table_delete_column(doc: &Document, text: &str, at: usize) -> TransformRe
 
 /// The caret's table row line (absolute, terminator excluded) together
 /// with the table's column count.
-fn caret_table_row(doc: &Document, text: &str, at: usize) -> Option<(Range<usize>, usize)> {
+/// The line a `table_insert_row` appends after: the caret's own row,
+/// except on the structural rows — header (index 0) and delimiter
+/// (index 1) both target the delimiter line itself, so the new row opens
+/// the body instead of breaking the header/delimiter adjacency. Also
+/// returns the table's column count (taken from the header row).
+fn insert_target_row(doc: &Document, text: &str, at: usize) -> Option<(Range<usize>, usize)> {
     let block = snap_block(doc, at)?;
     if !matches!(&block.kind, Block::Table { .. }) {
         return None;
     }
     let lines = span_lines(doc, block.span.clone());
     let caret = caret_line(doc, at);
-    let line = lines.iter().find(|l| l.start == caret.start)?.clone();
+    let idx = lines.iter().position(|l| l.start == caret.start)?;
+    let last = lines.len().saturating_sub(1);
+    let target = lines[idx.max(1).min(last)].clone();
     let cols = scan_row(text, lines.first()?).cells.len();
-    Some((line, cols))
+    Some((target, cols))
 }

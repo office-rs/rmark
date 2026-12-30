@@ -560,6 +560,35 @@ fn table_insert_row_adds_empty_body_row() {
 }
 
 #[test]
+fn table_insert_row_on_structural_rows_targets_body_top() {
+    // A caret on the HEADER row (or the delimiter row) must not insert
+    // between header and delimiter — that breaks GFM adjacency and the
+    // reparse mangles the document. Pinned semantics (review fix): the
+    // structural rows target the TOP OF THE BODY — the new row lands
+    // right after the delimiter line (delimiter line 10..19, insert at
+    // 19, caret 22), for both carets.
+    let text = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+
+    // Header cell " a " (1..4), caret 2.
+    let r = table_insert_row(&doc(text), text, 2);
+    assert_eq!(
+        rendered(text, &r),
+        "| a | b |\n|---|---|\n|   |   |\n| 1 | 2 |\n"
+    );
+    assert_eq!(r.caret, 22);
+    assert_eq!(r.edits, vec![TextEdit::insert(19, "\n|   |   |")]);
+
+    // Delimiter cell "---" (11..14), caret 12: same target.
+    let r2 = table_insert_row(&doc(text), text, 12);
+    assert_eq!(
+        rendered(text, &r2),
+        "| a | b |\n|---|---|\n|   |   |\n| 1 | 2 |\n"
+    );
+    assert_eq!(r2.caret, 22);
+    assert_eq!(r2.edits, vec![TextEdit::insert(19, "\n|   |   |")]);
+}
+
+#[test]
 fn insert_image_inserts_at_caret() {
     // "![alt](url)" at the caret ("![pic](x.png)" is 13 bytes); the caret
     // lands after the closing paren.

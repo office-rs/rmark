@@ -150,3 +150,10 @@ bench profile = 优化构建）。场景：1 MB markdown（与击键 bench 同�
 4. Task 6 的其余 minors（不可见插入符处删除原始字节、Ctrl+词跨界落点、
    `move_vertically` 的 60 步探测上限、`focus_moved` 一帧滞后）见该任务
    报告，仍开放。
+5. **component 的 `format_state()` 选区路径每次触发 O(整篇文档)**：逐块
+   遍历选区覆盖的块、逐叶子克隆链接 dest 字符串，而拖选时每次 mousemove
+   都触发一次（`component/src/transform.rs`）；修法方向：按选区范围裁剪
+   遍历、dest 字符串惰性化或缓存。
+6. **SDK 的 `source()` 新鲜度桥接每次编辑把整篇文档拷贝给 JS**（`sdk/src/
+   core.ts` 的 onChange 路径全量复制文档文本）；修法方向：增量同步或按
+   需拉取（revision 门之后只传差量）。
