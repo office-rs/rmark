@@ -31,7 +31,10 @@ impl Source {
         Self::with_revision(text.into(), 1)
     }
 
-    pub(crate) fn with_revision(text: String, revision: u64) -> Self {
+    /// Wrap the text with an explicit revision — the editing pipeline
+    /// rebuilds the `Source` (and its line index) after each edit while
+    /// carrying the component's revision forward.
+    pub fn with_revision(text: String, revision: u64) -> Self {
         let mut line_starts = vec![0usize];
         for (i, b) in text.bytes().enumerate() {
             if b == b'\n' {

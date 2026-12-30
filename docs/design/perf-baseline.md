@@ -59,3 +59,46 @@ rmark 的门（Plan B Task 10 落数）：`full ≤ 9,687,331`、`view ≤ full`
   brotli 仅为参考数字（`node:zlib brotliCompressSync` 默认参数）。
 - 复测命令：`cd crates/web-view/sdk && rm -rf wasm wasm-view && npm run
   build:wasm && npm run build:wasm:view && cd ../../../.. && cargo xtask wasm-size --record`。
+
+## 击键基线（Phase 2 Plan D，2026-12-30）
+
+命令：`cargo bench -p rmark-component`（criterion，**release** profile）。
+场景：1 MB markdown（~1.4 万行 ASCII），源码模式可编辑组件中部插入一个
+字符——完整击键管线（编辑 → 重建 Source/行索引 → 全量重解析 → 源码模式
+全量重排 → 场景重建 → 回放）。
+
+| 场景 | 本次实测（release） | spec §6.2 目标 | 达标 |
+|---|---|---|---|
+| 击键到上屏（1 MB，中位） | **2.059 s**（2.027–2.099，n=100） | ≤ 16 ms | **未达标（~128×）** |
+
+### 如实说明与热点假设
+
+- **主热点是每次击键的全量重排**：`apply` 走 `Progressive::Off` 的
+  `layout_blocks_full`——源码模式逐行建块（~1.4 万行），每击键全部重排，
+  没有附录 E-11 的"按行块缓存重排"（未编辑行哈希复用）。按 ~2 s / 1.4 万
+  行 ≈ 150 µs/行，与排版常数一致；这是下一步优化的首要项（行缓存 +
+  只重排受影响行 + 视口优先），缓存落地前 16 ms 目标对 1 MB 文档不可及。
+- 次级：全量重解析（Plan A 实测 debug ~44 ms，release 预计 ~10–20 ms——
+  单独达标，但在 2 s 的阴影里无法在本 bench 中分离）；行索引重建是
+  O(n) 一次遍历，预计亚毫秒到几毫秒。
+- 小文档不受此影响：视口内行数决定成本，几百行文档的击键在毫秒级
+  （未单独建基准——本表如实标注 1 MB 口径）。
+- 场景是**中位**（criterion median），机器同上（中档笔记本口径参考）。
+
+## wasm 体积（Phase 2 Plan D 后，2026-12-30）
+
+编辑面落地后的重建记录（`RMARK_WASM_SIZE_UPDATE=1 cargo xtask wasm-size
+--record`，产物为 Task 4 的 release-wasm 构建）：
+
+| 产物 | 原始字节 | Plan B 基线 | rword 预算（9,687,331） |
+|---|---|---|---|
+| full（`sdk/wasm/`） | **6,084,607** | 6,057,816（+26,791） | 62.8% |
+| view（`sdk/wasm-view/`，无编辑） | **6,076,629** | 6,057,816（+18,813） | 62.7% |
+
+- full 的增长是 `rmark-editor` + 组件编辑管线（预期内）。
+- **view 也涨了 18.8 KB**：插入符/预编辑 chrome（`Chrome.caret`/`preedit`
+  + `LayoutEngine::shape_preedit` + 渲染端画法）**不受 feature 门控**，
+  /view 构建也携带。rmark-editor 本体确实未链接（§5.14 字面达标），但
+  这 19 KB 是"只渲染用户也拿到了编辑的绘制代码"——若要压掉，需给
+  layout/renderer 也加 `editing` 门（计划未列，留给 Plan E 的体积梳理）。
+- `view ≤ full` 仍成立（view 比 full 小 8 KB——编辑 API/管线的差量）。

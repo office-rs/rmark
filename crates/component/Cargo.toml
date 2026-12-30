@@ -3,17 +3,20 @@ name = "rmark-component"
 version.workspace = true
 edition.workspace = true
 publish = false
-description = "MarkdownComponent: the read-only interaction facade for hosts."
+description = "MarkdownComponent: the interaction facade for hosts (read-only by default, opt-in editing)."
 
 [features]
 default = ["editing"]
-editing = []
+# Editing kernel (spec §5.12 + §5.14): off = `rmark-editor` never links and
+# the editing methods do not exist at compile time.
+editing = ["dep:rmark-editor"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time.workspace = true
 
 [dependencies]
 rmark-doc.workspace = true
+rmark-editor = { workspace = true, optional = true }
 rmark-parser.workspace = true
 rmark-theme.workspace = true
 rmark-layout.workspace = true
@@ -26,3 +29,8 @@ image.workspace = true
 rmark-corpus.workspace = true
 rmark-parser.workspace = true
 rmark-theme.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "keystroke"
+harness = false

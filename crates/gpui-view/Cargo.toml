@@ -8,6 +8,13 @@ edition.workspace = true
 publish = false
 description = "MarkdownGpuiView for gpui hosts."
 
+[features]
+default = ["editing"]
+# Editing (spec §5.14): forwards to the component's feature; off = the
+# editing verbs and the input-handler registration drop out (Windows-only
+# build, covered by the adapter-lines CI job).
+editing = ["rmark-component/editing"]
+
 [dependencies]
 rmark-component.workspace = true
 # Theme/mode types for the handle verbs (set_theme/set_mode).

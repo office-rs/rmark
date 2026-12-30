@@ -8,6 +8,12 @@ edition.workspace = true
 publish = false
 description = "MarkdownWidget and markdown() view for xilem hosts."
 
+[features]
+default = ["editing"]
+# Editing (spec §5.14): forwards to the component's feature; off = the
+# editing tests cfg out and the surface stays read-only.
+editing = ["rmark-component/editing"]
+
 [dependencies]
 rmark-component.workspace = true
 xilem.workspace = true

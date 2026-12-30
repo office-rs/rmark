@@ -28,7 +28,10 @@ pub fn golden_fonts() -> (Vec<u8>, Vec<u8>) {
         std::fs::read(dir.join(name))
             .unwrap_or_else(|e| panic!("golden font {name} missing from {dir:?}: {e}"))
     };
-    (read("NotoSans-golden.ttf"), read("NotoSansCJKsc-golden.otf"))
+    (
+        read("NotoSans-golden.ttf"),
+        read("NotoSansCJKsc-golden.otf"),
+    )
 }
 
 /// A wasm-mode engine (no system fonts) with both golden fonts registered.

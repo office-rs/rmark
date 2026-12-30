@@ -3,7 +3,7 @@
 //! through the entity (via [`GpuiMarkdownHandle`]) — no command queue
 //! (appendix D-7).
 
-use gpui::{App, Context, Entity, Window, div, prelude::*, px};
+use gpui::{div, prelude::*, px, App, Context, Entity, Window};
 use gpui_kit::component::button::Button;
 use rmark_component::{LinkTarget, MarkdownConfig, Mode, OutlineItem, Progressive};
 use rmark_gpui_view::{GpuiMarkdownHandle, MarkdownGpuiEvent, MarkdownGpuiView};
@@ -14,7 +14,7 @@ use crate::open_url::open_url;
 /// Built-in starter document so the window is never empty (mirrors the
 /// xilem host's sample).
 const SAMPLE: &str = "# rmark gpui 示例\n\n\
-    这是一个 **只读** markdown 查看器参考宿主（gpui 线）。\n\n\
+    这是一个 markdown 参考宿主（gpui 线）：工具条切换 **编辑 / 只读**。\n\n\
     ## 列表\n\n- 第一项\n- 第二项\n  - 嵌套项\n\n\
     ## 代码\n\n```rust\nfn main() {\n    println!(\"Hello rmark\");\n}\n```\n\n\
     ## 表格\n\n| 名称 | 数值 |\n|---|---|\n| A | 1 |\n| B | 2 |\n\n\
@@ -31,6 +31,10 @@ pub(crate) struct Shell {
     selection_len: usize,
     /// Mode mirror for the toolbar toggle (no mode event from the kernel).
     mode: Mode,
+    /// Editing toggle mirror (Plan D).
+    editable: bool,
+    /// The revision the host last marked saved (dirty = revision != this).
+    saved_revision: u64,
     dark: bool,
     status: String,
 }
@@ -68,6 +72,8 @@ impl Shell {
             revision: 0,
             selection_len: 0,
             mode: Mode::Rendered,
+            editable: false,
+            saved_revision: 0,
             dark: false,
             status: "启动中".to_string(),
         }
@@ -76,6 +82,7 @@ impl Shell {
     fn on_editor_event(&mut self, event: &MarkdownGpuiEvent, cx: &mut Context<Self>) {
         match event {
             MarkdownGpuiEvent::Changed(revision) => self.revision = *revision,
+            MarkdownGpuiEvent::CaretChanged(_) => { /* the caret dot is not host chrome yet */ }
             MarkdownGpuiEvent::OutlineChanged(outline) => self.outline = outline.clone(),
             MarkdownGpuiEvent::SelectionChanged(sel) => {
                 self.selection_len = sel
@@ -108,9 +115,7 @@ impl Shell {
             handle.load_source(&text, cx);
             handle.set_image_base(base, cx);
             shell.update(cx, |shell, cx| {
-                shell.file_name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string());
+                shell.file_name = path.file_name().map(|n| n.to_string_lossy().to_string());
                 shell.source = text;
                 shell.status = "已打开".to_string();
                 cx.notify();
@@ -138,6 +143,31 @@ impl Shell {
                 shell.update(cx, |shell, _| shell.mode = next);
             }
         };
+        let edit_click = {
+            let shell = shell.clone();
+            let handle = self.handle.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                let next = !shell.read(cx).editable;
+                handle.set_editable(next, cx);
+                shell.update(cx, |shell, _| {
+                    shell.editable = next;
+                    if next {
+                        // set_editable(true) switches the kernel to source.
+                        shell.mode = Mode::Source;
+                    }
+                });
+            }
+        };
+        let save_click = {
+            let shell = shell.clone();
+            let handle = self.handle.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                // Ctrl+S's stand-in (real persistence is Plan F).
+                let rev = shell.read(cx).revision;
+                handle.mark_saved(cx);
+                shell.update(cx, |shell, _| shell.saved_revision = rev);
+            }
+        };
         let theme_click = {
             let shell = shell.clone();
             let handle = self.handle.clone();
@@ -157,6 +187,11 @@ impl Shell {
             Mode::Rendered => "模式: 渲染",
             Mode::Source => "模式: 源码",
         };
+        let edit_label = if self.editable {
+            "编辑: 开"
+        } else {
+            "编辑: 关"
+        };
         div()
             .flex()
             .flex_row()
@@ -165,10 +200,42 @@ impl Shell {
             .h(px(36.0))
             .items_center()
             .bg(gpui::rgb(0xE8E8E8))
-            .child(Button::new("btn-open").label("打开").compact().on_click(open_click))
-            .child(Button::new("btn-mode").label(mode_label).compact().on_click(mode_click))
-            .child(Button::new("btn-theme").label("主题").compact().on_click(theme_click))
-            .child(Button::new("btn-copy").label("复制").compact().on_click(copy_click))
+            .child(
+                Button::new("btn-open")
+                    .label("打开")
+                    .compact()
+                    .on_click(open_click),
+            )
+            .child(
+                Button::new("btn-mode")
+                    .label(mode_label)
+                    .compact()
+                    .on_click(mode_click),
+            )
+            .child(
+                Button::new("btn-edit")
+                    .label(edit_label)
+                    .compact()
+                    .on_click(edit_click),
+            )
+            .child(
+                Button::new("btn-save")
+                    .label("标记已保存")
+                    .compact()
+                    .on_click(save_click),
+            )
+            .child(
+                Button::new("btn-theme")
+                    .label("主题")
+                    .compact()
+                    .on_click(theme_click),
+            )
+            .child(
+                Button::new("btn-copy")
+                    .label("复制")
+                    .compact()
+                    .on_click(copy_click),
+            )
             .into_any_element()
     }
 
@@ -187,7 +254,9 @@ impl Shell {
             );
         }
         for item in &self.outline {
-            let OutlineItem { level, id, text, .. } = item;
+            let OutlineItem {
+                level, id, text, ..
+            } = item;
             let handle = handle.clone();
             let indent = px(10.0 + 16.0 * f32::from(*level));
             let id = id.clone();
@@ -234,6 +303,11 @@ impl Shell {
             .text_size(px(12.0))
             .bg(gpui::rgb(0xE8E8E8))
             .child(format!("文件: {file_label}"))
+            .child(if self.revision != self.saved_revision {
+                "• 未保存"
+            } else {
+                "已保存"
+            })
             .child(format!("修订: {}", self.revision))
             .child(format!("选区: {} 字符", self.selection_len))
             .child(self.status.clone())
@@ -259,12 +333,7 @@ impl gpui::Render for Shell {
                     .flex_1()
                     .overflow_hidden()
                     .child(sidebar)
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .child(self.editor.clone()),
-                    ),
+                    .child(div().flex_1().overflow_hidden().child(self.editor.clone())),
             )
             .child(status)
     }

@@ -8,18 +8,26 @@ use rmark_doc::Alignment;
 use rmark_doc::{Block, Document};
 use rmark_theme::Theme;
 
-/// Lay out every source line as its own paragraph block.
+/// Lay out every source line as its own paragraph block. Cells are laid at
+/// `content_x` so hit rects and glyph positions share the block rect's
+/// coordinate system (the rendered mode bakes the origin the same way).
 pub fn layout_source(
     doc: &Document,
     stack: &mut crate::FontStack,
     theme: &Theme,
     width: f32,
+    content_x: f32,
 ) -> Vec<LaidBlock> {
     let mut blocks = Vec::new();
     let mut y = 0.0;
     // A text ending in a newline has a trailing empty line — not rendered.
     let mut count = doc.source().line_count();
-    if count > 1 && doc.source().line_range(count - 1).is_some_and(|r| r.is_empty()) {
+    if count > 1
+        && doc
+            .source()
+            .line_range(count - 1)
+            .is_some_and(|r| r.is_empty())
+    {
         count -= 1;
     }
     for line in 0..count {
@@ -44,14 +52,14 @@ pub fn layout_source(
             }],
             style,
             width,
-            0.0,
+            content_x,
             y,
             Alignment::None,
         );
         y = block.rect.y1;
         blocks.push(LaidBlock {
             span: range,
-            rect: Rect::new(0.0, block.rect.y0, width, block.rect.y1),
+            rect: Rect::new(content_x, block.rect.y0, content_x + width, block.rect.y1),
             content: BlockContent::Paragraph(block),
         });
     }

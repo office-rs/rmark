@@ -103,7 +103,9 @@ pub(crate) fn layout_blocks(
     let mut prev_heading: Option<u8> = None;
     for node in blocks {
         y += gap_before_pub(&node.kind, prev_heading, theme);
-        let laid = layout_block(stack, theme, doc, node, depth, x, y, width, mode, opts, images);
+        let laid = layout_block(
+            stack, theme, doc, node, depth, x, y, width, mode, opts, images,
+        );
         prev_heading = match &node.kind {
             Block::Heading { level, .. } => Some(*level),
             _ => None,
@@ -130,12 +132,11 @@ fn layout_block(
     opts: &LayoutOptions,
     images: &HashMap<String, (u32, u32)>,
 ) -> LaidBlock {
-    let finish =
-        |rect: Rect, content: BlockContent| LaidBlock {
-            span: node.span.clone(),
-            rect,
-            content,
-        };
+    let finish = |rect: Rect, content: BlockContent| LaidBlock {
+        span: node.span.clone(),
+        rect,
+        content,
+    };
     match &node.kind {
         Block::Paragraph(inlines) => {
             // A paragraph that is exactly one image becomes an image block.
@@ -144,7 +145,16 @@ fn layout_block(
                     return image_block(stack, theme, image, x, y, width, images);
                 }
             }
-            text_block_laid(stack, theme, inlines, RunStyle::body(theme.sizes.base), x, y, width, node)
+            text_block_laid(
+                stack,
+                theme,
+                inlines,
+                RunStyle::body(theme.sizes.base),
+                x,
+                y,
+                width,
+                node,
+            )
         }
         Block::Heading { level, inlines, .. } => {
             let base = RunStyle::heading(*level, &theme.sizes);
@@ -165,14 +175,11 @@ fn layout_block(
             let code_size = theme.sizes.code;
             // apply_spans works in body-local flat offsets; shift the
             // absolute spans back.
-            let spans: Vec<(std::ops::Range<usize>, rmark_highlight::StyleClass)> =
-                highlight
-                    .spans()
-                    .into_iter()
-                    .map(|(range, class)| {
-                        (range.start - body.start..range.end - body.start, class)
-                    })
-                    .collect();
+            let spans: Vec<(std::ops::Range<usize>, rmark_highlight::StyleClass)> = highlight
+                .spans()
+                .into_iter()
+                .map(|(range, class)| (range.start - body.start..range.end - body.start, class))
+                .collect();
             let mut code = crate::code_block::layout_code_lines(
                 stack,
                 theme,
@@ -203,7 +210,9 @@ fn layout_block(
                 y,
                 width,
                 |stack, theme, blocks, depth, x, y, width| {
-                    layout_blocks(stack, theme, doc, blocks, depth, x, y, width, mode, opts, images)
+                    layout_blocks(
+                        stack, theme, doc, blocks, depth, x, y, width, mode, opts, images,
+                    )
                 },
             );
             let bottom = list.items.last().map_or(y, |item| item.rect.y1);
@@ -261,7 +270,9 @@ fn layout_block(
                 y,
                 width,
                 |stack, theme, blocks, depth, x, y, width| {
-                    layout_blocks(stack, theme, doc, blocks, depth, x, y, width, mode, opts, images)
+                    layout_blocks(
+                        stack, theme, doc, blocks, depth, x, y, width, mode, opts, images,
+                    )
                 },
             );
             finish(
@@ -280,9 +291,8 @@ fn layout_block(
             head,
             body,
         } => {
-            let table = crate::table::layout_table(
-                stack, theme, alignments, head, body, x, y, width,
-            );
+            let table =
+                crate::table::layout_table(stack, theme, alignments, head, body, x, y, width);
             finish(table.rect, BlockContent::Table(table))
         }
         Block::Item(_) => {
@@ -435,32 +445,7 @@ impl crate::LayoutEngine {
     /// with the same content width/centering as the rendered mode.
     pub(crate) fn source_mode_layout(&mut self, doc: &Document, width: f32) -> DocumentLayout {
         let theme = self.theme().clone();
-        let content_width = DocumentLayout::content_width_for(width, &theme);
-        let content_x = (width - content_width) / 2.0;
-        let padding = theme.layout.viewport_padding;
-        let mut blocks = crate::source_mode::layout_source(
-            doc,
-            self.fonts(),
-            &theme,
-            content_width,
-        );
-        for block in &mut blocks {
-            block.rect.x0 += content_x;
-            block.rect.x1 += content_x;
-        }
-        let total_height = blocks
-            .last()
-            .map_or(padding * 2.0, |b| b.rect.y1 + padding);
-        DocumentLayout {
-            laid: blocks.len(),
-            pending: false,
-            blocks,
-            total_height,
-            width,
-            content_x,
-            content_width,
-            mode: Mode::Source,
-        }
+        source_mode_layout_full(self.fonts(), &theme, doc, width)
     }
 
     /// Register an image's intrinsic size; the next layout uses it
@@ -524,6 +509,33 @@ impl crate::LayoutEngine {
 /// The full layout as one call (the engine method without engine state) —
 /// the component's  path uses it.
 #[allow(clippy::too_many_arguments)]
+/// The source-mode policy as a free function (one laid block per source
+/// line, same content width/centering as the rendered mode) — shared by
+/// the engine and by `layout_blocks_full` so every full-layout entry point
+/// honors `Mode::Source`.
+pub(crate) fn source_mode_layout_full(
+    stack: &mut crate::FontStack,
+    theme: &Theme,
+    doc: &Document,
+    width: f32,
+) -> DocumentLayout {
+    let content_width = DocumentLayout::content_width_for(width, theme);
+    let content_x = (width - content_width) / 2.0;
+    let padding = theme.layout.viewport_padding;
+    let blocks = crate::source_mode::layout_source(doc, stack, theme, content_width, content_x);
+    let total_height = blocks.last().map_or(padding * 2.0, |b| b.rect.y1 + padding);
+    DocumentLayout {
+        laid: blocks.len(),
+        pending: false,
+        blocks,
+        total_height,
+        width,
+        content_x,
+        content_width,
+        mode: Mode::Source,
+    }
+}
+
 pub fn layout_blocks_full(
     stack: &mut crate::FontStack,
     theme: &Theme,
@@ -533,6 +545,9 @@ pub fn layout_blocks_full(
     opts: &LayoutOptions,
     images: &std::collections::HashMap<String, (u32, u32)>,
 ) -> DocumentLayout {
+    if mode == Mode::Source {
+        return source_mode_layout_full(stack, theme, doc, width);
+    }
     let content_width = DocumentLayout::content_width_for(width, theme);
     let content_x = (width - content_width) / 2.0;
     let padding = theme.layout.viewport_padding;

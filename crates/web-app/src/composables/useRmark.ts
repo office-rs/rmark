@@ -1,15 +1,16 @@
 // The app's single Rmark instance (composable): init, state refs, and
-// the imperative methods the chrome drives.
+// the imperative methods the chrome drives. The reference host initializes
+// editable (Plan D) — the toolbar's 编辑/只读 toggle flips it at runtime.
 
 import { ref, shallowRef } from 'vue';
-import { Rmark, type OutlineItem, type RmarkInstance } from '@office-rs/rmark';
+import { initEditor, type OutlineItem, type RmarkEditor } from '@office-rs/rmark';
 import { activeHeading } from '../lib/outlineTree';
 import { FONT_SLICES } from '../config/fonts';
 
 export type ViewMode = 'rendered' | 'source';
 
 export function useRmark() {
-  const instance = shallowRef<RmarkInstance | null>(null);
+  const instance = shallowRef<RmarkEditor | null>(null);
   const outline = ref<OutlineItem[]>([]);
   const active = ref(-1);
   const cpuFallback = ref(false);
@@ -18,6 +19,12 @@ export function useRmark() {
   const revision = ref(0);
   const error = ref('');
   const mode = ref<ViewMode>('rendered');
+  /** Editing is on (the toolbar's 编辑/只读 toggle mirrors it). */
+  const editable = ref(false);
+  /** dirty = revision moved past the last markSaved (Ctrl+S). */
+  const dirty = ref(false);
+  /** Caret line/column (1-based character counts) for the status bar. */
+  const caret = ref({ line: 1, col: 1 });
 
   // Resolved once init() has stored the instance — the gate the App's
   // initial load waits on (child components mount their hooks before the
@@ -40,13 +47,21 @@ export function useRmark() {
     );
   }
 
+  /** 1-based line/column of a byte offset over `text` (character counts). */
+  function lineColOf(text: string, cursor: number): { line: number; col: number } {
+    const before = text.slice(0, Math.min(cursor, text.length));
+    const lines = before.split('\n');
+    return { line: lines.length, col: [...lines[lines.length - 1]!].length + 1 };
+  }
+
   async function init(root: HTMLElement): Promise<void> {
     try {
-      const inst = await Rmark.init(root, {
+      const inst = await initEditor(root, {
         fontSlices: FONT_SLICES,
         progressive: 'idle',
         onChange: (rev) => {
           revision.value = rev;
+          dirty.value = true;
         },
         onLinkClick: (t) => {
           if (t.kind === 'url') {
@@ -58,6 +73,15 @@ export function useRmark() {
         },
         onSelectionChange: (sel) => {
           selectionLen.value = sel ? Math.max(0, sel[1] - sel[0]) : 0;
+        },
+        onCaretChange: (rect) => {
+          if (rect === null) {
+            return;
+          }
+          const instNow = instance.value;
+          if (instNow) {
+            caret.value = lineColOf(instNow.source(), instNow.cursor());
+          }
         },
         onScrollChange: () => {
           refreshActive();
@@ -71,6 +95,7 @@ export function useRmark() {
       });
       instance.value = inst;
       cpuFallback.value = inst.isCpuFallback();
+      editable.value = true;
       whenReadyResolve?.();
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e);
@@ -91,6 +116,27 @@ export function useRmark() {
 
   function toggleMode(): void {
     setMode(mode.value === 'source' ? 'rendered' : 'source');
+  }
+
+  /** The toolbar's 编辑/只读 toggle: set_editable(true) switches the
+   * kernel to source mode; off keeps the mode but rejects text. */
+  function toggleEditable(): void {
+    const inst = instance.value;
+    if (!inst) {
+      return;
+    }
+    const next = !editable.value;
+    inst.setEditable(next);
+    editable.value = next;
+    if (next) {
+      mode.value = 'source';
+    }
+  }
+
+  /** Ctrl+S: record the save point (Plan F owns real persistence). */
+  function markSaved(): void {
+    instance.value?.markSaved();
+    dirty.value = false;
   }
 
   function setTheme(theme: 'light' | 'dark'): void {
@@ -114,6 +160,9 @@ export function useRmark() {
     revision,
     error,
     mode,
+    editable,
+    dirty,
+    caret,
     init,
     whenReady,
     load,
@@ -122,5 +171,7 @@ export function useRmark() {
     setTheme,
     selectOutline,
     refreshActive,
+    toggleEditable,
+    markSaved,
   };
 }

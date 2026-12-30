@@ -7,7 +7,8 @@ web 双目标逐像素一致；源码即真相，保真优先于一切。
 
 ## 当前状态
 
-**Phase 1 全部落地**：内核 + Web + 原生两线；编辑为 Phase 2。`Source` →
+**Phase 1 全部落地 + Phase 2 Plan D（源码模式可编辑）落地**：内核 + Web +
+原生两线；编辑（Plan E 结构化变换 / Plan F 文件策略仍在后头）。`Source` →
 pulldown-cmark 解析 → 排版（`office_rs_fonts::shape_line` + 极简
 first-fit 断行器）→ 带源码映射的 `DocumentLayout` →
 `imaging::record::Scene`，配黄金摘要锁定排版结果（native 与 wasm 在
@@ -15,7 +16,9 @@ node 里对同一基线逐位对账）。浏览器侧 `@office-rs/rmark` SDK（W
 vello_cpu 回退、字体切片流、双入口）与参考宿主 `crates/web-app` 可用；
 原生两线（xilem / gpui）与参考宿主 `crates/xilem-app`、`crates/gpui-app`
 可用（设计见
-[docs/design/03-native-adapters.md](docs/design/03-native-adapters.md)）。
+[docs/design/03-native-adapters.md](docs/design/03-native-adapters.md)）；
+编辑内核设计见
+[docs/design/04-editing-kernel.md](docs/design/04-editing-kernel.md)。
 
 ## Live Demo
 
@@ -33,6 +36,7 @@ use rmark_xilem_view::{command_queue, markdown};
 let commands = command_queue();
 let view = markdown::<AppState>(commands.clone())
     .on_change(|state, revision| state.revision = revision)
+    .on_caret_change(|state, rect| state.caret = rect)   // 编辑（Plan D）
     .on_link_click(|state, target| {
         if let LinkTarget::Url(url) = target { open_url(&url); }
     });
@@ -46,6 +50,7 @@ gpui（Entity + 事件订阅；运行 `cargo run -p rmark-gpui-app` 可看参考
 
 ```rust
 let view = cx.new(|cx| MarkdownGpuiView::new(MarkdownConfig::default(), cx));
+view.update(cx, |view, cx| { view.set_editable(true, cx); });  // 编辑（Plan D）
 cx.subscribe(&view, |this, _, event: &MarkdownGpuiEvent, cx| {
     if let MarkdownGpuiEvent::LinkClick(LinkTarget::Url(url)) = event {
         open_url(url);
@@ -65,18 +70,20 @@ const viewer = await Rmark.init(document.getElementById('root'));
 await viewer.loadSource('# Hello\n\nworld');
 ```
 
-将来要编辑（完整入口；一期两者 API 相同，编辑方法随二期出现在
-`RmarkEditor`）：
+要编辑（完整入口；`editable: true` 时 init 解析为 `RmarkEditor`，
+`/view` 构建没有编辑——`editable: true` 直接抛错）：
 
 ```ts
-import { Rmark } from '@office-rs/rmark';
+import { initEditor } from '@office-rs/rmark';
 
-const viewer = await Rmark.init(el, {
-  mode: 'rendered',
+const editor = await initEditor(el, {
+  mode: 'source',
   theme: 'dark',
-  onLinkClick: (t) => t.kind === 'url' && window.open(t.url, '_blank', 'noopener'),
+  onCaretChange: (rect) => updateStatusBar(rect), // 行:列等宿主 UI
 });
-await viewer.loadSource(markdown);
+editor.focus();
+await editor.loadSource(markdown);
+// editor.undo() / redo() / isDirty() / markSaved() / reload(...) …
 ```
 
 字体默认**零网络**；三条切片通道与整字体通道见

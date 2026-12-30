@@ -19,9 +19,11 @@ pub(crate) fn status_bar(app: &AppState) -> impl WidgetView<AppState> + use<> {
             .unwrap_or_else(|| "—".to_string()),
         None => "未打开文件".to_string(),
     };
+    let dirty = app.revision != app.saved_revision;
     sized_box(
         flex_row((
             label(format!("文件: {file_label}")).text_size(12.0),
+            label(if dirty { "• 未保存" } else { "已保存" }).text_size(12.0),
             label(format!("修订: {}", app.revision)).text_size(12.0),
             label(format!("选区: {} 字符", app.selection_len)).text_size(12.0),
             label(app.status.clone()).text_size(12.0),

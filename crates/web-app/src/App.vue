@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // App chrome: TopBar + (OutlinePane | MarkdownView) + StatusBar + DropOverlay.
 // Startup: resolveInitialLoad → loadRequestToText → loadSource; the file
-// name lands in document.title.
-import { onMounted, ref } from 'vue';
+// name lands in document.title. Ctrl+S marks the save point (real file
+// persistence is Plan F); the title carries a • while dirty.
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import TopBar from './components/TopBar.vue';
 import OutlinePane from './components/OutlinePane.vue';
 import MarkdownView from './components/MarkdownView.vue';
@@ -26,6 +27,21 @@ async function onDropped(file: File): Promise<void> {
   await loadInto(await file.text(), file.name);
 }
 
+function onKeydown(e: KeyboardEvent): void {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    rmark.markSaved();
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown);
+});
+
 onMounted(async () => {
   applyHostTheme('light');
   try {
@@ -39,6 +55,14 @@ onMounted(async () => {
     topBar.value?.showToast(e instanceof Error ? e.message : String(e));
   }
 });
+
+// The dirty dot rides the document title.
+watch(
+  () => [rmark.dirty.value, docName.value] as const,
+  ([dirty, name]) => {
+    document.title = dirty ? `• ${name} — rmark` : `${name} — rmark`;
+  },
+);
 </script>
 
 <template>

@@ -16,6 +16,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 name = "rmark_web_view"
 
+[features]
+default = ["editing"]
+# Editing (spec §5.14): the /view SDK build is this crate with
+# --no-default-features — the editing methods drop out of the surface.
+editing = ["rmark-component/editing"]
+
 [dependencies]
 rmark-doc = { workspace = true }
 rmark-parser = { workspace = true }

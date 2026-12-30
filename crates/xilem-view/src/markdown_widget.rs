@@ -103,6 +103,26 @@ macro_rules! flush_actions {
         if cursor_changed {
             $ctx.request_cursor_icon_change();
         }
+        // Keep the IME candidate window glued to the caret while editing
+        // and focused (appendix E-7); cleared otherwise. `caret_rect` is
+        // viewport (= widget-local) coordinates. Gated: `caret_rect` only
+        // exists with the editing feature.
+        #[cfg(feature = "editing")]
+        if $self.component.is_editable() && $self.widget_focused {
+            match $self.component.caret_rect() {
+                Some(caret) => $ctx.set_ime_area(xilem::masonry::kurbo::Rect::new(
+                    f64::from(caret.x0),
+                    f64::from(caret.y0),
+                    f64::from(caret.x1),
+                    f64::from(caret.y1),
+                )),
+                None => $ctx.clear_ime_area(),
+            }
+        }
+        #[cfg(not(feature = "editing"))]
+        {
+            $ctx.clear_ime_area();
+        }
         if $self.component.needs_frame() != FrameNeed::None {
             $ctx.request_anim_frame();
         }
@@ -191,6 +211,28 @@ impl MarkdownWidget {
             MarkdownCommand::Copy => {
                 Self::copy_selection(this);
             }
+            // Cut degrades gracefully without the feature: the copy lands,
+            // the Backspace forwarding is a read-only no-op.
+            MarkdownCommand::Cut => {
+                Self::cut_selection(this);
+            }
+            #[cfg(feature = "editing")]
+            MarkdownCommand::Undo => {
+                this.widget.component.undo();
+                flush_actions!(this.widget, this.ctx);
+            }
+            #[cfg(feature = "editing")]
+            MarkdownCommand::Redo => {
+                this.widget.component.redo();
+                flush_actions!(this.widget, this.ctx);
+            }
+            #[cfg(not(feature = "editing"))]
+            // The editing feature owns undo/redo; without it they are no-ops.
+            MarkdownCommand::Undo | MarkdownCommand::Redo => {}
+            MarkdownCommand::SetEditable(on) => {
+                this.widget.component.set_editable(*on);
+                flush_actions!(this.widget, this.ctx);
+            }
         }
     }
 
@@ -204,6 +246,20 @@ impl MarkdownWidget {
         }
         this.ctx.set_clipboard(text);
         true
+    }
+
+    /// Cut = copy + delete the selection (appendix E-8). Returns false
+    /// when the selection was empty.
+    pub fn cut_selection(this: &mut WidgetMut<'_, Self>) -> bool {
+        let copied = Self::copy_selection(this);
+        if copied {
+            this.widget.component.handle_event(&ViewEvent::KeyDown {
+                key: rmark_component::Key::Backspace,
+                modifiers: Default::default(),
+            });
+            flush_actions!(this.widget, this.ctx);
+        }
+        copied
     }
 
     /// Point the shared image loader at a new base directory (typically
@@ -243,9 +299,12 @@ impl Widget for MarkdownWidget {
         true
     }
 
-    /// Read-only adapter face (appendix D-5): no IME sessions, no paste.
+    /// Compile-time IME face (appendix E-7, rword's same shape): masonry
+    /// samples this once at `WidgetAdded`, so a runtime editable toggle
+    /// cannot start/stop the platform session — the component rejects IME
+    /// and paste while not editable, and the IME area clears on flush.
     fn accepts_text_input(&self) -> bool {
-        false
+        cfg!(feature = "editing")
     }
 
     fn register_children(&mut self, _ctx: &mut RegisterCtx<'_>) {}
@@ -337,20 +396,56 @@ impl Widget for MarkdownWidget {
         match event {
             TextEvent::Keyboard(key) => {
                 if key.state == KeyState::Down && !key.repeat && !key.is_composing {
-                    // Ctrl/Cmd+C is intercepted at the adapter: the
-                    // read-only component cannot reach the OS clipboard
-                    // (appendix D-5).
+                    // The clipboard and undo/redo chords are intercepted at
+                    // the adapter: the component cannot reach the OS
+                    // clipboard (appendix D-5/E-8) and ignores modified
+                    // char keys, so Z/Y/X must be handled here.
                     let ctrl = key.modifiers.ctrl() || key.modifiers.meta();
                     if ctrl {
                         if let MasonryKey::Character(s) = &key.key {
-                            if s == "c" || s == "C" {
-                                let text = self.component.selected_text();
-                                if !text.is_empty() {
-                                    ctx.set_clipboard(text);
+                            let editable = self.component.is_editable();
+                            match s.as_str() {
+                                "c" | "C" => {
+                                    let text = self.component.selected_text();
+                                    if !text.is_empty() {
+                                        ctx.set_clipboard(text);
+                                    }
+                                    ctx.set_handled();
+                                    flush_actions!(self, ctx);
+                                    return;
                                 }
-                                ctx.set_handled();
-                                flush_actions!(self, ctx);
-                                return;
+                                "x" | "X" if editable => {
+                                    let text = self.component.selected_text();
+                                    if !text.is_empty() {
+                                        ctx.set_clipboard(text);
+                                    }
+                                    self.component.handle_event(&ViewEvent::KeyDown {
+                                        key: rmark_component::Key::Backspace,
+                                        modifiers: Default::default(),
+                                    });
+                                    ctx.set_handled();
+                                    flush_actions!(self, ctx);
+                                    return;
+                                }
+                                #[cfg(feature = "editing")]
+                                "z" | "Z" if editable => {
+                                    if key.modifiers.shift() {
+                                        self.component.redo();
+                                    } else {
+                                        self.component.undo();
+                                    }
+                                    ctx.set_handled();
+                                    flush_actions!(self, ctx);
+                                    return;
+                                }
+                                #[cfg(feature = "editing")]
+                                "y" | "Y" if editable => {
+                                    self.component.redo();
+                                    ctx.set_handled();
+                                    flush_actions!(self, ctx);
+                                    return;
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -376,9 +471,49 @@ impl Widget for MarkdownWidget {
                 // flush keeps the paint chain alive.
                 flush_actions!(self, ctx);
             }
-            // Read-only: no IME session (accepts_text_input = false means
-            // masonry never starts one) and paste carries no text channel.
-            TextEvent::Ime(_) | TextEvent::ClipboardPaste(_) => {}
+            // IME session (appendix E-7, rword's same dispatch): masonry
+            // starts one only while `accepts_text_input`. Disabled maps to
+            // FocusLost (the component force-commits the preedit); the
+            // widget refocuses afterwards so the caret keeps blinking when
+            // the platform cancelled IME without a focus change.
+            TextEvent::Ime(ime) => {
+                {
+                    use xilem::masonry::core::Ime;
+                    match ime {
+                        Ime::Enabled => {}
+                        Ime::Preedit(text, cursor) => {
+                            self.component.handle_event(&ViewEvent::ImePreedit {
+                                text: text.clone(),
+                                cursor: *cursor,
+                            });
+                        }
+                        Ime::Commit(text) => {
+                            self.component
+                                .handle_event(&ViewEvent::ImeCommit { text: text.clone() });
+                        }
+                        Ime::Disabled => {
+                            self.component.handle_event(&ViewEvent::FocusLost);
+                            self.component_focused = false;
+                            if self.widget_focused && self.window_focused {
+                                self.component.handle_event(&ViewEvent::FocusGained);
+                                self.component_focused = true;
+                            }
+                        }
+                    }
+                }
+                ctx.set_handled();
+                flush_actions!(self, ctx);
+            }
+            // The winit backend intercepts Ctrl/Cmd+V and delivers the
+            // plain text here (appendix E-8: text-only paste).
+            TextEvent::ClipboardPaste(text) => {
+                if self.component.is_editable() {
+                    self.component
+                        .handle_event(&ViewEvent::Paste { text: text.clone() });
+                    ctx.set_handled();
+                    flush_actions!(self, ctx);
+                }
+            }
         }
     }
 
@@ -388,6 +523,13 @@ impl Widget for MarkdownWidget {
         _props: &mut PropertiesMut<'_>,
         _interval: u64,
     ) {
+        // The caret blink rides the anim chain while editing and focused
+        // (appendix E-4): a flip dirties the scene, the flush's paint
+        // request renders it, and needs_frame keeps the chain alive.
+        #[cfg(feature = "editing")]
+        if self.component.is_editable() && self.component_focused && self.component.tick_blink() {
+            ctx.request_paint_only();
+        }
         // On-demand frame loop (appendix D-1): keep chaining anim frames
         // only while the component reports pending work; the flush's paint
         // request runs one progressive step. This also flushes actions

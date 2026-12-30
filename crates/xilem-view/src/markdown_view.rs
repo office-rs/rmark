@@ -47,6 +47,7 @@ pub struct MarkdownView<State> {
     on_link_click: Option<Handler<State, LinkTarget>>,
     on_image_state_change: Option<Handler<State, (String, ImageState)>>,
     on_layout_complete: Option<Handler<State, ()>>,
+    on_caret_change: Option<Handler<State, Option<rmark_component::LayoutRect>>>,
     phantom: PhantomData<fn() -> State>,
 }
 
@@ -70,6 +71,7 @@ pub fn markdown_with_config<State: 'static>(
         on_link_click: None,
         on_image_state_change: None,
         on_layout_complete: None,
+        on_caret_change: None,
         phantom: PhantomData,
     }
 }
@@ -120,6 +122,16 @@ impl<State: 'static> MarkdownView<State> {
     /// The progressive layout tail finished.
     pub fn on_layout_complete(mut self, f: impl Fn(&mut State) + Send + Sync + 'static) -> Self {
         self.on_layout_complete = Some(Box::new(move |state, (): ()| f(state)));
+        self
+    }
+
+    /// The caret rectangle moved (viewport coordinates; `None` while
+    /// hidden). Blinking never fires it.
+    pub fn on_caret_change(
+        mut self,
+        f: impl Fn(&mut State, Option<rmark_component::LayoutRect>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_caret_change = Some(Box::new(f));
         self
     }
 
@@ -218,6 +230,12 @@ impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
             MarkdownWidgetAction::LayoutComplete => {
                 if let Some(f) = &self.on_layout_complete {
                     f(app_state, ());
+                    handled = true;
+                }
+            }
+            MarkdownWidgetAction::CaretChanged(rect) => {
+                if let Some(f) = &self.on_caret_change {
+                    f(app_state, rect);
                     handled = true;
                 }
             }

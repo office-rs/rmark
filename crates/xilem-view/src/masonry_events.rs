@@ -33,8 +33,9 @@ pub fn rmark_modifiers(m: &MasonryModifiers) -> Modifiers {
 
 /// Map a keyboard-types logical key to the component `Key`.
 ///
-/// rmark's `Key` is the read-only navigation set (A + arrows/Home/End/
-/// PageUp/PageDown); everything else — Enter, Tab, dead keys, … — maps to
+/// The full set is the read-only navigation keys (A + arrows/Home/End/
+/// PageUp/PageDown) plus the editing keys (appendix E-3: Enter, Backspace,
+/// Delete, Tab, Escape); everything else — dead keys, F-keys, … — maps to
 /// `None`.
 pub fn named_key(key: &NamedKey) -> Option<Key> {
     use NamedKey as N;
@@ -47,6 +48,11 @@ pub fn named_key(key: &NamedKey) -> Option<Key> {
         N::End => Key::End,
         N::PageUp => Key::PageUp,
         N::PageDown => Key::PageDown,
+        N::Enter => Key::Enter,
+        N::Backspace => Key::Backspace,
+        N::Delete => Key::Delete,
+        N::Tab => Key::Tab,
+        N::Escape => Key::Escape,
         _ => return None,
     })
 }
@@ -55,9 +61,11 @@ pub fn named_key(key: &NamedKey) -> Option<Key> {
 ///
 /// - Named keys map through [`named_key`]; unmapped ones produce nothing.
 /// - `Character("a"/"A")` with ctrl (or macOS Cmd, folded by
-///   [`rmark_modifiers`]) produces the select-all `Key::A`; any other
-///   character drops — the read-only adapter has no text input channel
-///   (appendix D-5).
+///   [`rmark_modifiers`]) produces the select-all `Key::A`.
+/// - Any other `Character` produces `Key::Char(first)` — even with
+///   ctrl/meta held (the widget intercepts the clipboard chords and
+///   undo/redo before forwarding; the component ignores every other
+///   modified char key, so host shortcuts never type).
 pub fn key_down_events(key: &MasonryKey, modifiers: &Modifiers) -> Vec<ViewEvent> {
     match key {
         MasonryKey::Named(named) => named_key(named)
@@ -75,7 +83,14 @@ pub fn key_down_events(key: &MasonryKey, modifiers: &Modifiers) -> Vec<ViewEvent
                     modifiers: *modifiers,
                 }]
             } else {
-                Vec::new()
+                s.chars()
+                    .next()
+                    .map(|c| ViewEvent::KeyDown {
+                        key: Key::Char(c),
+                        modifiers: *modifiers,
+                    })
+                    .into_iter()
+                    .collect()
             }
         }
     }

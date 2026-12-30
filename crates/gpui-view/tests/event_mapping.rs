@@ -1,11 +1,11 @@
 //! Pure event-mapping tests (no window): gpui events -> rmark ViewEvents.
 
-use gpui::{KeyDownEvent, Keystroke, Modifiers, MouseDownEvent, MouseButton, ScrollDelta,
-            ScrollEvent};
+use gpui::{
+    KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, ScrollDelta, ScrollEvent,
+};
 use rmark_component::{Key, MouseButton as KernelMouseButton, ViewEvent};
 use rmark_gpui_view::events::{
-    GPUI_LINES_PER_NOTCH, SCROLL_LINE_PX, key_down, map_key, modifiers_from, scroll,
-    ScrollOutcome,
+    key_down, map_key, modifiers_from, scroll, ScrollOutcome, GPUI_LINES_PER_NOTCH, SCROLL_LINE_PX,
 };
 
 fn key_event(key: &str, control: bool, platform: bool, held: bool) -> KeyDownEvent {
@@ -41,13 +41,14 @@ fn scroll_lines_and_pixels_calibrate() {
     // 3 notches at 20 px per line = 60 px... gpui already multiplied by
     // the OS 3-lines-per-notch, so the adapter divides it back out:
     // Lines(0, -3) means one notch DOWN (negative y = down) -> +20.
-    match scroll(&scroll_event(ScrollDelta::Lines(gpui::point(0.0, -3.0)), false)) {
+    match scroll(&scroll_event(
+        ScrollDelta::Lines(gpui::point(0.0, -3.0)),
+        false,
+    )) {
         ScrollOutcome::Scroll(ViewEvent::MouseScroll { delta_x, delta_y }) => {
             assert_eq!(delta_x, 0.0);
             // 3 notches × (SCROLL_LINE_PX ÷ GPUI_LINES_PER_NOTCH) = 20 px.
-            assert!(
-                (delta_y - 3.0 * SCROLL_LINE_PX / GPUI_LINES_PER_NOTCH).abs() < 1e-4
-            );
+            assert!((delta_y - 3.0 * SCROLL_LINE_PX / GPUI_LINES_PER_NOTCH).abs() < 1e-4);
         }
         other => panic!("expected scroll, got {other:?}"),
     }
@@ -159,4 +160,40 @@ fn mouse_events_map_buttons_and_click_count() {
             click_count: 2,
         }
     );
+}
+
+#[test]
+fn bare_printable_keys_are_dropped() {
+    // rword review C1: the input-handler channel owns printable characters
+    // — forwarding them here too would insert every character twice.
+    for key in ["b", "a", "A", "中", "1", " "] {
+        assert_eq!(
+            key_down(&key_event(key, false, false, false)),
+            None,
+            "{key} drops"
+        );
+    }
+    // Auto-repeat drops as well.
+    assert_eq!(key_down(&key_event("b", false, false, true)), None);
+}
+
+#[test]
+fn enter_backspace_tab_map() {
+    // The editing keys join the vocabulary (appendix E-3).
+    assert_eq!(map_key("enter"), Some(Key::Enter));
+    assert_eq!(map_key("return"), Some(Key::Enter));
+    assert_eq!(map_key("backspace"), Some(Key::Backspace));
+    assert_eq!(map_key("delete"), Some(Key::Delete));
+    assert_eq!(map_key("del"), Some(Key::Delete));
+    assert_eq!(map_key("tab"), Some(Key::Tab));
+    assert_eq!(map_key("escape"), Some(Key::Escape));
+    assert_eq!(map_key("esc"), Some(Key::Escape));
+    let ev = key_down(&key_event("enter", false, false, false));
+    assert!(matches!(
+        ev,
+        Some(ViewEvent::KeyDown {
+            key: Key::Enter,
+            ..
+        })
+    ));
 }

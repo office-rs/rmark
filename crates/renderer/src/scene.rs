@@ -3,8 +3,8 @@
 //! theme, viewport, chrome and the decoded image store.
 
 use crate::blocks::{draw_visible_blocks, DrawCtx};
-use crate::theme_color;
 use crate::chrome::draw_scrollbar;
+use crate::theme_color;
 use crate::types::{Chrome, Viewport};
 use imaging::Painter;
 use rmark_layout::DocumentLayout;
@@ -51,12 +51,22 @@ pub fn build_scene(
             }
         }
 
-        // 3. Everything else clips to the viewport.
+        // 3. The IME preedit before the body text (appendix E-5).
+        if let Some(preedit) = &chrome.preedit {
+            crate::blocks::draw_preedit(&mut p, &ctx, preedit);
+        }
+
+        // 4. Everything else clips to the viewport.
         p.push_fill_clip(viewport_rect);
         draw_visible_blocks(&mut p, &ctx, layout);
         p.pop_clip();
 
-        // 4. The scrollbar overlays the right edge (chrome above all).
+        // 5. The caret after the body, before the scrollbar (appendix E-4).
+        if let Some(at) = &chrome.caret {
+            crate::blocks::draw_caret(&mut p, &ctx, at);
+        }
+
+        // 6. The scrollbar overlays the right edge (chrome above all).
         if let Some(thumb) = &chrome.scrollbar {
             draw_scrollbar(&mut p, theme, viewport, thumb);
         }

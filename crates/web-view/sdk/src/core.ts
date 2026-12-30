@@ -1,7 +1,8 @@
 // The Rmark class factory (spec §5.14, appendix C): init flow, the
 // on-demand render loop, input wiring, fonts, images. The entry modules
-// (index.ts / index.view.ts) only differ in which wasm build `load()`
-// resolves.
+// (index.ts / index.view.ts) differ in which wasm build `load()` resolves
+// and in whether editing is supported at all (the /view build refuses
+// `editable` init — spec §5.14).
 
 import { FontRuntime } from '@office-rs/font-runtime';
 import { deferCb, macroDeferCb, scheduleNext, withKick } from './loop';
@@ -15,29 +16,41 @@ import {
 } from './options';
 import { ensureFonts, toFontFlowError } from './fontFlow';
 import { ensureImages } from './imageFlow';
+import { createImeLayer, createTransparentLayerAdapter, type ImeAdapter } from './ime';
 import type {
   Hit,
   ImageState,
   LinkTarget,
   OutlineItem,
   Rmark,
+  RmarkEditor,
   RmarkOptions,
   Rect,
   ThemeSpec,
 } from '../types';
-import type { WasmMarkdown, WasmModule } from './wasmTypes';
+import type { WasmMarkdown, WasmMarkdownEditing, WasmModule } from './wasmTypes';
 
 /** Whole-viewport raster pixel cap for CPU-fallback instances (C-3). */
 const CPU_MAX_PIXELS = 8_000_000;
 
 export function createRmark(
   load: () => Promise<WasmModule>,
+  support: { editing?: boolean } = {},
 ): (new (...args: never[]) => Rmark) & {
+  /** `editable: true` resolves to `RmarkEditor` — the full entry only;
+   * the /view build throws. */
+  init(container: HTMLElement, opts: RmarkOptions & { editable: true }): Promise<RmarkEditor>;
   init(container: HTMLElement, opts?: RmarkOptions): Promise<Rmark>;
 } {
+  const editingSupported = support.editing ?? false;
   class RmarkImpl {
     static async init(container: HTMLElement, opts?: RmarkOptions): Promise<Rmark> {
       const o = normalizeOptions(opts);
+      // ① The /view build cannot edit (spec §5.14): refuse before any
+      //    wasm runs so hosts learn the real reason.
+      if (o.editable && !editingSupported) {
+        throw new Error('this @office-rs/rmark/view build has no editing; use the full entry');
+      }
       // ② WebGPU probe: without gpu and without fallback, refuse loudly.
       if (!('gpu' in navigator) && !o.cpuFallback) {
         throw new Error(
@@ -99,6 +112,23 @@ export function createRmark(
         );
       }
       const inst = new RmarkImpl(container, canvas, raw, o, cpu, dpr);
+      // ⑤b editable: the transparent input layer owns focus and IME
+      //    (appendix E-7); the canvas keeps pointer/wheel only. The
+      //    KERNEL must hear about editing too — set_editable creates the
+      //    edit state (E-2); without it typing/IME/paste are refused.
+      if (o.editable) {
+        const layer = createImeLayer(document);
+        container.appendChild(layer);
+        const emw = raw as unknown as WasmMarkdownEditing;
+        emw.setEditable(true);
+        inst.imeLayerEl = layer;
+        inst.imeAdapter = createTransparentLayerAdapter(
+          layer,
+          emw,
+          inst.abort.signal,
+          () => emw.caretRect(),
+        );
+      }
       // ⑥ scale BEFORE size (rword order): dpr first, then the CSS rect.
       inst.raw.setScaleFactor(dpr);
       inst.raw.handle_resize(rect.width, rect.height);
@@ -180,6 +210,11 @@ export function createRmark(
           canvas.style.cursor = cursor;
         }),
       );
+      raw.setOnCaretChange?.(
+        deferCb((payload: unknown) => {
+          o.onCaretChange(payload as Rect | null);
+        }),
+      );
       inst.wireDom();
       // ⑩ wrap + first kick.
       inst.mw = withKick(inst.raw, () => inst.kick());
@@ -209,6 +244,9 @@ export function createRmark(
     firstFrameResolvers: Array<() => void> = [];
     sourceText = '';
     ro: ResizeObserver | null = null;
+    /** The transparent input layer + adapter while editable (E-7). */
+    imeAdapter: ImeAdapter | null = null;
+    imeLayerEl: HTMLTextAreaElement | null = null;
 
     constructor(
       container: HTMLElement,
@@ -267,6 +305,8 @@ export function createRmark(
       let next: number;
       try {
         next = this.mw.render_frame();
+        // The IME candidate window follows the caret every frame (E-7).
+        this.imeAdapter?.reposition();
         const y = this.mw.scrollPosition()[1] ?? 0;
         if (y !== this.lastScrollY) {
           this.lastScrollY = y;
@@ -317,7 +357,10 @@ export function createRmark(
         'pointerdown',
         (e) => {
           e.preventDefault();
-          canvas.focus({ preventScroll: true });
+          // Editable: the transparent layer owns focus (the IME session
+          // lives there); the canvas keeps the pointer event itself.
+          const focusTarget = this.imeLayerEl ?? canvas;
+          focusTarget.focus({ preventScroll: true });
           try {
             canvas.setPointerCapture(e.pointerId);
           } catch {
@@ -379,48 +422,127 @@ export function createRmark(
         },
         { signal, passive: false },
       );
-      canvas.addEventListener(
-        'keydown',
-        (e) => {
-          const key = e.key;
-          const forwarded =
-            (key === 'a' && (e.ctrlKey || e.metaKey)) ||
-            key === 'ArrowUp' ||
-            key === 'ArrowDown' ||
-            key === 'ArrowLeft' ||
-            key === 'ArrowRight' ||
-            key === 'PageUp' ||
-            key === 'PageDown' ||
-            key === 'Home' ||
-            key === 'End';
-          if (!forwarded) {
-            return; // the browser keeps the rest
-          }
-          e.preventDefault();
-          this.mw.handleKeyDown(
-            key,
-            e.shiftKey,
-            e.ctrlKey || e.metaKey,
-            e.altKey,
-            e.metaKey,
-          );
-        },
-        { signal },
-      );
-      canvas.addEventListener(
-        'copy',
-        (e) => {
-          const source = this.mw.selectedSource();
-          const text = this.mw.selectedText();
-          if (source === null) {
-            return; // no selection — the browser default proceeds
-          }
-          e.preventDefault();
-          e.clipboardData?.setData('text/plain', text);
-          e.clipboardData?.setData('text/markdown', source);
-        },
-        { signal },
-      );
+      if (this.imeLayerEl !== null) {
+        // Editable wiring (appendix E-7): the layer owns the keyboard.
+        // Every key is forwarded with preventDefault (the kernel parses
+        // the vocabulary); the clipboard chords are intercepted here.
+        const layer = this.imeLayerEl;
+        layer.addEventListener(
+          'keydown',
+          (e) => {
+            if (e.isComposing || (this.imeAdapter?.composing ?? false)) {
+              return; // the composition owns the keyboard
+            }
+            const ctrl = e.ctrlKey || e.metaKey;
+            const lower = e.key.toLowerCase();
+            // Undo/redo are adapter-owned chords too (the kernel ignores
+            // modified char keys; the xilem/gpui lines own z/y the same
+            // way).
+            if (ctrl && (lower === 'z' || lower === 'y')) {
+              e.preventDefault();
+              if (lower === 'z' && !e.shiftKey) {
+                void this.undo();
+              } else {
+                void this.redo();
+              }
+              return;
+            }
+            if (ctrl && (lower === 'c' || lower === 'x' || lower === 'v')) {
+              e.preventDefault();
+              if (lower === 'c') {
+                void this.copy();
+              } else if (lower === 'x') {
+                void this.cut();
+              } else {
+                void this.paste();
+              }
+              return;
+            }
+            e.preventDefault();
+            this.mw.handleKeyDown(e.key, e.shiftKey, ctrl, e.altKey, e.metaKey);
+          },
+          { signal },
+        );
+        // Focus events reach the kernel: the caret chrome and the blink
+        // loop are focus-gated (appendix E-4), and blur force-commits an
+        // active composition.
+        layer.addEventListener(
+          'focus',
+          () => {
+            this.mw.handleFocusGained();
+          },
+          { signal },
+        );
+        layer.addEventListener(
+          'blur',
+          () => {
+            this.mw.handleFocusLost();
+          },
+          { signal },
+        );
+        layer.addEventListener(
+          'cut',
+          (e) => {
+            e.preventDefault();
+            void this.cut();
+          },
+          { signal },
+        );
+        layer.addEventListener(
+          'paste',
+          (e) => {
+            e.preventDefault();
+            const text = (e as ClipboardEvent).clipboardData?.getData('text/plain') ?? '';
+            (this.mw as unknown as WasmMarkdownEditing).handlePaste(text);
+          },
+          { signal },
+        );
+      } else {
+        // Read-only wiring (Plan B subset): only the keys the viewer
+        // reacts to; the browser keeps the rest, including copy.
+        canvas.addEventListener(
+          'keydown',
+          (e) => {
+            const key = e.key;
+            const forwarded =
+              (key === 'a' && (e.ctrlKey || e.metaKey)) ||
+              key === 'ArrowUp' ||
+              key === 'ArrowDown' ||
+              key === 'ArrowLeft' ||
+              key === 'ArrowRight' ||
+              key === 'PageUp' ||
+              key === 'PageDown' ||
+              key === 'Home' ||
+              key === 'End';
+            if (!forwarded) {
+              return; // the browser keeps the rest
+            }
+            e.preventDefault();
+            this.mw.handleKeyDown(
+              key,
+              e.shiftKey,
+              e.ctrlKey || e.metaKey,
+              e.altKey,
+              e.metaKey,
+            );
+          },
+          { signal },
+        );
+        canvas.addEventListener(
+          'copy',
+          (e) => {
+            const source = this.mw.selectedSource();
+            const text = this.mw.selectedText();
+            if (source === null) {
+              return; // no selection — the browser default proceeds
+            }
+            e.preventDefault();
+            e.clipboardData?.setData('text/plain', text);
+            e.clipboardData?.setData('text/markdown', source);
+          },
+          { signal },
+        );
+      }
       this.ro = new ResizeObserver(() => this.resize());
       this.ro.observe(this.container, { signal } as ResizeObserverOptions);
       document.addEventListener(
@@ -466,8 +588,18 @@ export function createRmark(
     }
 
     async loadSource(text: string): Promise<void> {
+      return this.applySource(text, false);
+    }
+
+    /** The shared source path: the editor's `reload` swaps the wasm entry
+     * so history clears and the caret lands at zero (appendix E-6). */
+    private async applySource(text: string, editing: boolean): Promise<void> {
       this.sourceText = text;
-      this.mw.loadSource(text);
+      if (editing) {
+        (this.mw as unknown as WasmMarkdownEditing).reload(text);
+      } else {
+        this.mw.loadSource(text);
+      }
       this.kick();
       if (this.fontRuntime !== null) {
         void ensureFonts({
@@ -492,6 +624,71 @@ export function createRmark(
       return new Promise<void>((resolve) => {
         this.firstFrameResolvers.push(resolve);
       });
+    }
+
+    // ----- editing surface (RmarkEditor — spec §5.14, appendix E) -----
+    //
+    // The methods exist on every instance of the full entry; the /view
+    // build never reaches one because init refuses editable. Read-only
+    // hosts never see the type (Rmark vs RmarkEditor).
+
+    private get emw(): WasmMarkdownEditing {
+      return this.mw as unknown as WasmMarkdownEditing;
+    }
+
+    setEditable(on: boolean): boolean {
+      return this.emw.setEditable(on);
+    }
+    undo(): boolean {
+      return this.emw.undo();
+    }
+    redo(): boolean {
+      return this.emw.redo();
+    }
+    canUndo(): boolean {
+      return this.emw.canUndo();
+    }
+    canRedo(): boolean {
+      return this.emw.canRedo();
+    }
+    cursor(): number {
+      return this.emw.cursor();
+    }
+    setCursor(pos: number): void {
+      this.emw.setCursor(pos);
+    }
+    select(anchor: number, head: number): void {
+      this.emw.select(anchor, head);
+    }
+    reload(text: string): Promise<void> {
+      return this.applySource(text, true);
+    }
+    isDirty(): boolean {
+      return this.emw.isDirty();
+    }
+    markSaved(): void {
+      this.emw.markSaved();
+    }
+    isComposing(): boolean {
+      return this.emw.isComposing();
+    }
+    /** copy() + delete the selection (appendix E-8). */
+    async cut(): Promise<boolean> {
+      const copied = await this.copy();
+      if (!copied) {
+        return false;
+      }
+      this.mw.handleKeyDown('Backspace', false, false, false, false);
+      return true;
+    }
+    async paste(): Promise<void> {
+      const text = await navigator.clipboard.readText();
+      this.emw.handlePaste(text);
+    }
+    focus(): void {
+      if (this.imeLayerEl !== null) {
+        this.imeLayerEl.focus({ preventScroll: true });
+      }
     }
 
     source(): string {
@@ -583,12 +780,16 @@ export function createRmark(
       this.abort.abort();
       this.ro?.disconnect();
       this.ro = null;
+      this.imeAdapter?.destroy();
+      this.imeAdapter = null;
+      this.imeLayerEl = null;
       this.canvas.remove();
     }
   };
 
   // The static `init` is the only constructor hosts touch.
   return RmarkImpl as unknown as (new (...args: never[]) => Rmark) & {
+    init(container: HTMLElement, opts: RmarkOptions & { editable: true }): Promise<RmarkEditor>;
     init(container: HTMLElement, opts?: RmarkOptions): Promise<Rmark>;
   };
 }

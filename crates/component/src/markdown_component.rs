@@ -2,12 +2,13 @@
 //! Owns the document, the layout engine, the scene and the three-layer
 //! dirty state; hosts forward events and paint through `RenderTarget`.
 
+use crate::callbacks::OutlineItem;
 use crate::callbacks::{
-    OnChangeCallback, OnImageStateChangeCallback, OnLayoutCompleteCallback, OnLinkClickCallback,
-    OnOutlineChangeCallback, OnPointerCursorCallback, OnSelectionChangeCallback,
+    OnCaretChangeCallback, OnChangeCallback, OnImageStateChangeCallback, OnLayoutCompleteCallback,
+    OnLinkClickCallback, OnOutlineChangeCallback, OnPointerCursorCallback,
+    OnSelectionChangeCallback,
 };
 use crate::config::{Duration, FrameNeed, Instant, MarkdownConfig, Progressive};
-use crate::callbacks::OutlineItem;
 use crate::event::{Hit, LinkTarget};
 use crate::images::{ImageLoader, ImageState};
 use crate::render_target::RenderTarget;
@@ -23,13 +24,13 @@ use std::sync::Arc;
 pub struct MarkdownComponent {
     pub(crate) config: MarkdownConfig,
     pub(crate) doc: Document,
-    engine: LayoutEngine,
+    pub(crate) engine: LayoutEngine,
     pub(crate) layout: DocumentLayout,
     scene: imaging::record::Scene,
-    needs_layout: bool,
+    pub(crate) needs_layout: bool,
     pub(crate) needs_scene: bool,
     pub(crate) scene_needs_paint: bool,
-    revision: u64,
+    pub(crate) revision: u64,
     saved_revision: u64,
     pub(crate) selection: Option<Range<usize>>,
     pub(crate) scroll: (f32, f32),
@@ -41,13 +42,19 @@ pub struct MarkdownComponent {
     images: HashMap<String, (ImageState, Option<peniko::ImageData>)>,
     requested: HashSet<String>,
     loader: Option<Arc<dyn ImageLoader>>,
-    on_change: Option<OnChangeCallback>,
-    on_outline_change: Option<OnOutlineChangeCallback>,
+    pub(crate) on_change: Option<OnChangeCallback>,
+    pub(crate) on_outline_change: Option<OnOutlineChangeCallback>,
     on_selection_change: Option<OnSelectionChangeCallback>,
     pub(crate) on_link_click: Option<OnLinkClickCallback>,
     on_image_state_change: Option<OnImageStateChangeCallback>,
     on_layout_complete: Option<OnLayoutCompleteCallback>,
     pub(crate) on_pointer_cursor: Option<OnPointerCursorCallback>,
+    pub(crate) on_caret_change: Option<OnCaretChangeCallback>,
+    /// Whether the host currently reports focus (chrome + blink gate).
+    pub(crate) focused: bool,
+    /// Editing state, present exactly while editable (appendix E-2).
+    #[cfg(feature = "editing")]
+    pub(crate) editing: Option<crate::editing::EditState>,
 }
 
 impl MarkdownComponent {
@@ -103,6 +110,10 @@ impl MarkdownComponent {
             on_image_state_change: None,
             on_layout_complete: None,
             on_pointer_cursor: None,
+            on_caret_change: None,
+            focused: false,
+            #[cfg(feature = "editing")]
+            editing: None,
         }
     }
 
@@ -135,11 +146,38 @@ impl MarkdownComponent {
         self.scene_needs_paint = true;
     }
 
+    /// Turn editing on/off (appendix E-2): `true` creates the edit state
+    /// and switches to source mode; `false` drops history and preedit.
+    /// Without the `editing` feature this stays `false` (the Plan A
+    /// contract — the methods above simply do not exist there).
+    #[cfg(feature = "editing")]
+    pub fn set_editable(&mut self, editable: bool) -> bool {
+        if editable {
+            if self.editing.is_none() {
+                self.editing = Some(crate::editing::EditState::new());
+            }
+            self.set_mode(Mode::Source);
+        } else {
+            self.editing = None;
+            if let Some(cb) = &self.on_caret_change {
+                cb(None);
+            }
+        }
+        true
+    }
+
+    /// Phase 1 read-only stub: editing needs the `editing` feature.
+    #[cfg(not(feature = "editing"))]
     pub fn set_editable(&mut self, _editable: bool) -> bool {
-        // Phase 1 is read-only; editing arrives with `rmark-editor` (phase 2).
         false
     }
 
+    #[cfg(feature = "editing")]
+    pub fn is_editable(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    #[cfg(not(feature = "editing"))]
     pub fn is_editable(&self) -> bool {
         false
     }
@@ -158,6 +196,15 @@ impl MarkdownComponent {
         self.needs_layout = true;
         self.needs_scene = true;
         self.scene_needs_paint = true;
+        // New text invalidates the edit state wholesale: undo inverses and
+        // preedit reference the old bytes (appendix E-6's reload rule).
+        #[cfg(feature = "editing")]
+        if let Some(state) = &mut self.editing {
+            state.caret = 0;
+            state.anchor = None;
+            state.history.clear();
+            state.preedit = None;
+        }
         if let Some(cb) = &self.on_change {
             cb(self.doc.source());
         }
@@ -269,9 +316,7 @@ impl MarkdownComponent {
 
     /// The hit at viewport coordinates.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<Hit> {
-        let mut offset = self
-            .layout
-            .hit_test(x + self.scroll.0, y + self.scroll.1)?;
+        let mut offset = self.layout.hit_test(x + self.scroll.0, y + self.scroll.1)?;
         // Snap down to a char boundary against the REAL source text (a
         // linear offset inside a 1:1 segment can sit mid-char).
         while offset > 0 && !self.doc.text().is_char_boundary(offset) {
@@ -449,6 +494,12 @@ impl MarkdownComponent {
         self.on_pointer_cursor = Some(cb);
     }
 
+    /// Caret rectangle reports (viewport coordinates). Not feature-gated:
+    /// a read-only host can watch `None → Some` when editing turns on.
+    pub fn on_caret_change(&mut self, cb: OnCaretChangeCallback) {
+        self.on_caret_change = Some(cb);
+    }
+
     // ----- events -----
 
     // ----- rendering -----
@@ -477,17 +528,29 @@ impl MarkdownComponent {
         if self.layout.pending {
             return FrameNeed::At(Duration::ZERO);
         }
+        // An editable, focused component always has a blink coming (E-4).
+        #[cfg(feature = "editing")]
+        if self.focused {
+            if let Some(state) = &self.editing {
+                let remaining = state.next_blink_ms.saturating_sub(state.now_ms());
+                return FrameNeed::At(Duration::from_millis(remaining));
+            }
+        }
         FrameNeed::None
     }
 
-    fn update_layout(&mut self) {
+    pub(crate) fn update_layout(&mut self) {
         if !self.needs_layout && self.layout.pending {
             // Continue the tail: one budgeted step per frame.
             let was_pending = self.layout.pending;
             let width = self.config.viewport_width;
-            let still =
-                self.engine
-                    .layout_step(&mut self.layout, &self.doc, width, &self.config.layout, 32);
+            let still = self.engine.layout_step(
+                &mut self.layout,
+                &self.doc,
+                width,
+                &self.config.layout,
+                32,
+            );
             if was_pending && !still {
                 if let Some(cb) = &self.on_layout_complete {
                     cb();
@@ -517,8 +580,7 @@ impl MarkdownComponent {
                 );
             }
             Progressive::Idle => {
-                let visible =
-                    self.scroll.1..(self.scroll.1 + self.config.viewport_height);
+                let visible = self.scroll.1..(self.scroll.1 + self.config.viewport_height);
                 self.layout = self.engine.layout_viewport(
                     &self.doc,
                     self.config.viewport_width,
@@ -552,11 +614,17 @@ impl MarkdownComponent {
         } else {
             None
         };
+        #[cfg(feature = "editing")]
+        let (caret, preedit) = self.editing_chrome();
+        #[cfg(not(feature = "editing"))]
+        let (caret, preedit) = (None, None);
         let chrome = rmark_renderer::Chrome {
             selection: self.selection.clone(),
             hover_link: self.hover_link.clone(),
             scrollbar,
-            focus: false,
+            focus: self.focused,
+            caret,
+            preedit,
         };
         let images: HashMap<String, peniko::ImageData> = self
             .images
@@ -581,8 +649,7 @@ impl MarkdownComponent {
             }
             if let Some(loader) = &self.loader {
                 self.requested.insert(url.clone());
-                self.images
-                    .insert(url.clone(), (ImageState::Pending, None));
+                self.images.insert(url.clone(), (ImageState::Pending, None));
                 if let Some(cb) = &self.on_image_state_change {
                     cb(&url, &ImageState::Pending);
                 }
@@ -616,15 +683,20 @@ impl MarkdownComponent {
     /// The source range of the link containing `offset` (hover chrome):
     /// the innermost inline at the offset when it sits inside a link.
     pub(crate) fn link_range_at(&self, offset: usize) -> Option<Range<usize>> {
-        self.doc.inline_at(offset).and_then(|(span, kind)| {
-            matches!(kind, Inline::Link { .. }).then_some(span)
-        })
+        self.doc
+            .inline_at(offset)
+            .and_then(|(span, kind)| matches!(kind, Inline::Link { .. }).then_some(span))
     }
 
     /// The number of the footnote reference at `offset`.
     pub(crate) fn footnote_number_at(&self, offset: usize) -> Option<usize> {
         match self.doc.inline_at(offset) {
-            Some((_, Inline::FootnoteRef { number: Some(n), .. })) => Some(*n),
+            Some((
+                _,
+                Inline::FootnoteRef {
+                    number: Some(n), ..
+                },
+            )) => Some(*n),
             _ => None,
         }
     }
@@ -645,8 +717,7 @@ impl MarkdownComponent {
             LinkTarget::Footnote(number) => {
                 // Scroll to the definition block (its source offset).
                 for block in self.doc.blocks() {
-                    if let Block::FootnoteDef { number: n, .. } = &block.kind
-                    {
+                    if let Block::FootnoteDef { number: n, .. } = &block.kind {
                         if *n == number {
                             self.scroll_to_source(block.span.start);
                             return;
@@ -661,7 +732,6 @@ impl MarkdownComponent {
             }
         }
     }
-
 
     /// The Instant now (target-correct clock).
     pub fn now(&self) -> Instant {

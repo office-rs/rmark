@@ -122,7 +122,12 @@ fn draw_table(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, table: &rmark_layout::Tabl
         let border_width = f64::from(ctx.theme.spacing.table_border_width);
         for cell in &row.cells {
             let path = ctx.rect(cell.rect).to_path(0.25);
-            p.stroke(&path, &kurbo::Stroke::new(border_width), ctx.color(|t| t.colors.table_border)).draw();
+            p.stroke(
+                &path,
+                &kurbo::Stroke::new(border_width),
+                ctx.color(|t| t.colors.table_border),
+            )
+            .draw();
         }
         for cell in &row.cells {
             draw_block(p, ctx, cell, false);
@@ -161,7 +166,11 @@ fn draw_code_cell_bg(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, line: &PlacedLine, 
         ctx.vy(line.rect.y1),
     );
     let radius = f64::from(ctx.theme.spacing.code_block_radius.min(4.0));
-    p.fill(kurbo::RoundedRect::from_rect(rect, radius), ctx.color(|t| t.colors.code_bg)).draw();
+    p.fill(
+        kurbo::RoundedRect::from_rect(rect, radius),
+        ctx.color(|t| t.colors.code_bg),
+    )
+    .draw();
 }
 
 /// Link cells: underline at baseline + 2, width 1 — 2 under the hover.
@@ -251,6 +260,62 @@ fn draw_line_glyphs(
     }
 }
 
+/// The IME preedit line at the caret (appendix E-5): the shaped line
+/// translated so its rect's top-left lands on `at`'s top-left, plus a 1 px
+/// underline two px below the baseline in the run's text color. Coordinates
+/// are viewport-space (the component reports the caret after scroll).
+pub(crate) fn draw_preedit(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, preedit: &crate::PreeditChrome) {
+    let line = &preedit.line;
+    let dx = preedit.at.x0 - line.rect.x0;
+    let dy = preedit.at.y0 - line.rect.y0;
+    for run in &line.runs {
+        let color = color_of(&run.style, ctx.theme, false);
+        let font = peniko::FontData::new(run.run.font.data.clone(), run.run.font.index);
+        let embolden = if run.synthetic_bold {
+            kurbo::Vec2::new(f64::from(run.run.font_size / 24.0), 0.0)
+        } else {
+            kurbo::Vec2::ZERO
+        };
+        let glyphs: Vec<imaging::record::Glyph> = run
+            .run
+            .glyphs
+            .iter()
+            .map(|glyph| imaging::record::Glyph {
+                id: glyph.id,
+                x: glyph.x + dx,
+                y: glyph.y + dy,
+            })
+            .collect();
+        p.glyphs(&font, color)
+            .font_size(run.run.font_size)
+            .font_embolden(embolden)
+            .draw(&peniko::Style::Fill(peniko::Fill::NonZero), &glyphs);
+    }
+    let underline_color = line.runs.first().map_or_else(
+        || theme_color(ctx.theme, |t| t.colors.text),
+        |run| color_of(&run.style, ctx.theme, false),
+    );
+    let underline = kurbo::Rect::new(
+        f64::from(line.rect.x0 + dx),
+        f64::from(line.baseline + dy + 2.0),
+        f64::from(line.rect.x1 + dx),
+        f64::from(line.baseline + dy + 3.0),
+    );
+    p.fill_rect(underline, underline_color);
+}
+
+/// The text caret (appendix E-4): a 2 px wide bar over the caret
+/// rectangle's full height, in the text color. Viewport coordinates.
+pub(crate) fn draw_caret(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, at: &Rect) {
+    let rect = kurbo::Rect::new(
+        f64::from(at.x0),
+        f64::from(at.y0),
+        f64::from(at.x0 + 2.0),
+        f64::from(at.y1),
+    );
+    p.fill_rect(rect, theme_color(ctx.theme, |t| t.colors.text));
+}
+
 /// A code block / shown html block: rounded background, content clip, then
 /// the lines (never wrapped, so one pass per line).
 fn draw_code_like(
@@ -262,7 +327,11 @@ fn draw_code_like(
 ) {
     let radius = f64::from(ctx.theme.spacing.code_block_radius);
     let outer = ctx.rect(*rect);
-    p.fill(kurbo::RoundedRect::from_rect(outer, radius), ctx.color(|t| t.colors.code_bg)).draw();
+    p.fill(
+        kurbo::RoundedRect::from_rect(outer, radius),
+        ctx.color(|t| t.colors.code_bg),
+    )
+    .draw();
     p.push_fill_clip(outer);
     for line in lines {
         draw_line_glyphs(p, ctx, line, color_override, false);
@@ -287,9 +356,15 @@ fn draw_image(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, image: &rmark_layout::Imag
     if placeholder {
         let radius = f64::from(ctx.theme.spacing.code_block_radius);
         let rounded = kurbo::RoundedRect::from_rect(rect, radius);
-        p.fill(rounded, ctx.color(|t| t.colors.image_placeholder_bg)).draw();
+        p.fill(rounded, ctx.color(|t| t.colors.image_placeholder_bg))
+            .draw();
         let path = rounded.to_path(0.25);
-        p.stroke(&path, &kurbo::Stroke::new(1.0), ctx.color(|t| t.colors.image_placeholder_border)).draw();
+        p.stroke(
+            &path,
+            &kurbo::Stroke::new(1.0),
+            ctx.color(|t| t.colors.image_placeholder_border),
+        )
+        .draw();
     }
     if let Some(alt) = &image.alt {
         let muted = ctx.color(|t| t.colors.muted);
@@ -301,7 +376,12 @@ fn draw_image(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, image: &rmark_layout::Imag
 /// (plan Task 14: kurbo BezPath).
 fn draw_checkbox(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, rect: Rect, checked: bool) {
     let path = ctx.rect(rect).to_path(0.25);
-    p.stroke(&path, &kurbo::Stroke::new(1.0), ctx.color(|t| t.colors.checkbox_border)).draw();
+    p.stroke(
+        &path,
+        &kurbo::Stroke::new(1.0),
+        ctx.color(|t| t.colors.checkbox_border),
+    )
+    .draw();
     if checked {
         let check = kurbo::BezPath::from_vec(vec![
             kurbo::PathEl::MoveTo(kurbo::Point::new(
@@ -317,7 +397,12 @@ fn draw_checkbox(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, rect: Rect, checked: bo
                 ctx.vy(rect.y0 + rect.height() * 0.2),
             )),
         ]);
-        p.stroke(&check, &kurbo::Stroke::new(1.5), ctx.color(|t| t.colors.text)).draw();
+        p.stroke(
+            &check,
+            &kurbo::Stroke::new(1.5),
+            ctx.color(|t| t.colors.text),
+        )
+        .draw();
     }
 }
 
@@ -335,5 +420,6 @@ fn stroke_line(
         kurbo::PathEl::MoveTo(kurbo::Point::new(from.0, from.1)),
         kurbo::PathEl::LineTo(kurbo::Point::new(to.0, to.1)),
     ]);
-    p.stroke(&path, &kurbo::Stroke::new(f64::from(width)), color).draw();
+    p.stroke(&path, &kurbo::Stroke::new(f64::from(width)), color)
+        .draw();
 }

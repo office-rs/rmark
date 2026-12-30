@@ -7,7 +7,11 @@ const props = defineProps<{ rmark: ReturnType<typeof useRmark> }>();
 
 <template>
   <footer class="status-bar">
+    <span v-if="props.rmark.dirty.value" class="badge dirty" title="未保存（Ctrl+S 标记已保存）">
+      • 未保存
+    </span>
     <span>rev {{ props.rmark.revision.value }}</span>
+    <span>行 {{ props.rmark.caret.value.line }}:{{ props.rmark.caret.value.col }}</span>
     <span v-if="props.rmark.selectionLen.value > 0">
       {{ props.rmark.selectionLen.value }} chars selected
     </span>
@@ -35,6 +39,11 @@ const props = defineProps<{ rmark: ReturnType<typeof useRmark> }>();
 }
 
 .badge.cpu {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.badge.dirty {
   background: var(--warn-bg);
   color: var(--warn-fg);
 }
