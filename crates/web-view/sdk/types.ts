@@ -89,6 +89,63 @@ export interface RmarkOptions {
   onLayoutComplete?(): void;
   /** CSS-px scroll y, compared frame-to-frame by the SDK. */
   onScrollChange?(y: number): void;
+  /** Editable source mode (appendix E-2). Full entry only — the /view
+   * build refuses `editable: true` at init. Default false. */
+  editable?: boolean;
+  /** Caret rectangle reports (viewport CSS px; null while hidden). Blink
+   * never fires it; scrolling is reported per frame via repositioning. */
+  onCaretChange?(rect: Rect | null): void;
+}
+
+/** The editing surface (spec §5.14, appendix E) — the full entry only. */
+export interface RmarkEditorApi {
+  setEditable(on: boolean): boolean;
+  undo(): boolean;
+  redo(): boolean;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  /** The caret (selection head), a source byte offset. */
+  cursor(): number;
+  setCursor(pos: number): void;
+  select(anchor: number, head: number): void;
+  /** Replace the source wholesale: history cleared, marked clean, caret 0. */
+  reload(text: string): Promise<void>;
+  isDirty(): boolean;
+  markSaved(): void;
+  /** Whether an IME composition is live. */
+  isComposing(): boolean;
+  /** navigator.clipboard.writeText(selectedText()); false without one. */
+  copy(): Promise<boolean>;
+  /** copy() then delete the selection; false when nothing was selected. */
+  cut(): Promise<boolean>;
+  /** navigator.clipboard.readText() → handlePaste. */
+  paste(): Promise<void>;
+  /** Focus the transparent input layer. */
+  focus(): void;
+}
+
+/**
+ * The editable instance type — what an `editable: true` init resolves to.
+ * The members mirror `RmarkEditorApi` (a declare class carries no
+ * implementation; the SDK's instance provides them).
+ */
+export declare class RmarkEditor extends Rmark implements RmarkEditorApi {
+  setEditable(on: boolean): boolean;
+  undo(): boolean;
+  redo(): boolean;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  cursor(): number;
+  setCursor(pos: number): void;
+  select(anchor: number, head: number): void;
+  reload(text: string): Promise<void>;
+  isDirty(): boolean;
+  markSaved(): void;
+  isComposing(): boolean;
+  copy(): Promise<boolean>;
+  cut(): Promise<boolean>;
+  paste(): Promise<void>;
+  focus(): void;
 }
 
 /** The read-only markdown viewer instance (spec §5.6 surface). */

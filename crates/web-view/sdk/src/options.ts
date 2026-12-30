@@ -41,6 +41,8 @@ export function normalizeOptions(opts?: RmarkOptions): Required<RmarkOptions> {
     onImageStateChange: o.onImageStateChange ?? noCallback,
     onLayoutComplete: o.onLayoutComplete ?? noCallback,
     onScrollChange: o.onScrollChange ?? noCallback,
+    editable: o.editable ?? false,
+    onCaretChange: o.onCaretChange ?? noCallback,
   };
 }
 

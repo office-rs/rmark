@@ -1,13 +1,21 @@
-// @office-rs/rmark/view — the /view entry (spec §5.14): identical API,
-// backed by the wasm-pack build made with --no-default-features
-// (sdk/wasm-view/). Phase 1: both builds carry the same code — the
-// editor methods appear on RmarkEditor in phase 2.
+// @office-rs/rmark/view — the /view entry (spec §5.14): identical
+// read-only API, backed by the wasm-pack build made with
+// --no-default-features (sdk/wasm-view/). Editing is absent here: the
+// factory's editable overload is stripped from the type AND init refuses
+// `editable: true` at runtime ("use the full entry").
 import { createRmark } from './src/core';
+import type { RmarkOptions } from './types';
+import type { Rmark as RmarkInstanceType } from './types';
 import type { WasmModule } from './src/wasmTypes';
 
-export const Rmark = createRmark(
+const RmarkView = createRmark(
   async () => (await import('./wasm-view/rmark_web_view.js')) as unknown as WasmModule,
 );
+
+/** The /view factory: the read-only init only (no editable overload). */
+export const Rmark = RmarkView as unknown as (new (...args: never[]) => RmarkInstanceType) & {
+  init(container: HTMLElement, opts?: RmarkOptions): Promise<RmarkInstanceType>;
+};
 export type {
   Mode,
   ThemeSpec,

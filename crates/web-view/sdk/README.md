@@ -107,3 +107,38 @@ boxes with alt text.
 ## License
 
 Apache-2.0
+
+## Editing (full entry)
+
+Editing ships only in the full entry (`@office-rs/rmark`); the `/view`
+build has no editing at all — `Rmark.init(el, { editable: true })` there
+throws ("use the full entry"), and its type surface has no editor API.
+
+```ts
+import { initEditor } from '@office-rs/rmark';
+
+const editor = await initEditor(el, { mode: 'source' });
+editor.focus();                       // the transparent input layer
+editor.loadSource('# hello');
+editor.setEditable(true);
+// editor.undo() / redo() / cursor() / setCursor() / select() /
+// reload() / isDirty() / markSaved() / isComposing() / cut() / paste()
+```
+
+- `editable: true` starts in source mode; every keystroke goes through
+  the kernel (`RmarkEditor.init` resolves to an `RmarkEditor`).
+- IME composition is supported on all platforms via a transparent
+  `<textarea>` layer positioned at the caret every frame (Chinese,
+  Japanese, Korean composition renders inline at the caret with a
+  composition underline; committing inserts exactly once).
+- Plain-text clipboard: Ctrl/Cmd+C copies, X cuts (copy + delete), V
+  pastes through the kernel; line endings of pasted text follow the
+  document's dominant style.
+- Undo groups: 500 ms of continuous typing coalesces; paste, IME
+  commits, selection replaces and deletes each form their own group.
+- The host persists the text: watch `onChange` and save `source()`
+  yourself; `isDirty()` / `markSaved()` track the save point, and
+  `reload(text)` swaps the source wholesale (history cleared).
+- `onCaretChange` reports the caret rectangle (viewport CSS px) whenever
+  it moves — useful for status bars; it is also on the read-only API
+  (reports `null` until editing is on).

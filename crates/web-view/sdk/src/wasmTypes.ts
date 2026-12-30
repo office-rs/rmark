@@ -111,4 +111,35 @@ export interface WasmMarkdown {
   setOnImageStateChange(cb: ((payload: unknown) => void) | null): void;
   setOnLayoutComplete(cb: (() => void) | null): void;
   setOnPointerCursor(cb: ((cursor: string) => void) | null): void;
+  /** Optional in this shared shape: both builds have it at runtime, but
+   * read-only test stubs predate it. */
+  setOnCaretChange?(cb: ((rect: unknown) => void) | null): void;
+}
+
+/**
+ * The editing methods — present ONLY in the full wasm build; the /view
+ * build (—no-default-features) drops them and the SDK refuses `editable`
+ * init there (spec §5.14). Read-only code never names this type.
+ */
+export interface WasmMarkdownEditing extends WasmMarkdown {
+  setEditable(editable: boolean): boolean;
+  undo(): boolean;
+  redo(): boolean;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  cursor(): number;
+  setCursor(pos: number): void;
+  select(anchor: number, head: number): void;
+  reload(text: string): void;
+  isDirty(): boolean;
+  markSaved(): void;
+  caretRect(): { x: number; y: number; width: number; height: number } | null;
+  isComposing(): boolean;
+  handleImePreedit(
+    text: string,
+    cursorStart: number | null,
+    cursorEnd: number | null,
+  ): void;
+  handleImeCommit(text: string): void;
+  handlePaste(text: string): void;
 }
