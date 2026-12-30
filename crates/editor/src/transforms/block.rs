@@ -359,8 +359,11 @@ fn quoteable(kind: &Block) -> bool {
 
 /// Wrap the selection's containing block in a fenced code block (a fence
 /// one longer than the block's longest backtick run, at least three) — or,
-/// when the block already is a fenced code block, strip both fence lines.
-/// The caret lands on the block's first content byte.
+/// when the block already is a fenced code block, strip the fence lines:
+/// both when the block is closed (merged into one deletion when the body
+/// is empty), only the opening one when the fence is unclosed at EOF (the
+/// body survives). The caret lands on the block's first content byte,
+/// clamped onto the shrunken text.
 pub fn make_code_block(
     doc: &Document,
     text: &str,
@@ -374,20 +377,45 @@ pub fn make_code_block(
     let eol = dominant_eol(text);
 
     if let Block::CodeBlock { body, .. } = &block.kind {
-        let lines = span_lines(doc, block.span.clone());
-        let Some(first) = lines.first().cloned() else {
-            return TransformResult::none_at(start);
+        // The opening fence is the block's first line (terminator
+        // included). The closing fence, when the parser saw one, is the
+        // line containing `body.end` — but for an EMPTY body the parser
+        // anchors `body` at the span start, so there the closing fence is
+        // simply the block's last line, and being adjacent to the opening
+        // one the two deletions merge into a single range (two ranges
+        // sharing the separating newline would overlap and `apply_edits`
+        // would reject them). An unclosed fence (the body runs to EOF, no
+        // fence line after it) has no closing line: the minimal unwrap
+        // removes just the opening fence and leaves the body untouched.
+        let first = first_line(doc, block.span.clone());
+        let first_end = first.end + eol_after(text, first.end);
+        let closing = if body.is_empty() {
+            let lines = span_lines(doc, block.span.clone());
+            if lines.len() >= 2 {
+                lines.last().cloned()
+            } else {
+                None
+            }
+        } else {
+            doc.line_range(doc.source().line_of(body.end))
+                .filter(|line| line.start >= body.end && line.end <= block.span.end)
         };
         let mut edits = Vec::new();
-        let first_end = first.end + eol_after(text, first.end);
-        edits.push(TextEdit::delete(first.start..first_end));
-        if lines.len() > 1 {
-            if let Some(last) = lines.last().cloned() {
-                let last_start = last.start - eol_before(text, last.start);
-                edits.push(TextEdit::delete(last_start..last.end));
+        match closing {
+            Some(line) if body.is_empty() => {
+                edits.push(TextEdit::delete(first.start..line.end));
             }
+            Some(line) => {
+                let last_start = line.start - eol_before(text, line.start);
+                edits.push(TextEdit::delete(first.start..first_end));
+                edits.push(TextEdit::delete(last_start..line.end));
+            }
+            None => edits.push(TextEdit::delete(first.start..first_end)),
         }
-        let caret = map_offset(body.start, &edits, true);
+        // An empty-body unwrap maps the caret past the whole (now empty)
+        // buffer — clamp onto the shrunken text.
+        let removed: usize = edits.iter().map(|e| e.range.len()).sum();
+        let caret = map_offset(body.start, &edits, true).min(text.len() - removed);
         return TransformResult::caret_at(edits, caret);
     }
 

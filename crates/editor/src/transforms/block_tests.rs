@@ -265,6 +265,27 @@ fn code_block_fence_length_and_unwrap() {
 }
 
 #[test]
+fn code_block_unwrap_empty_body_and_unclosed_fence() {
+    // A closed block with an EMPTY body (span 0..7, body 0..0): the two
+    // fence lines are adjacent, so the unwrap merges into ONE deletion
+    // (0..7) → ""; the caret clamps onto the emptied buffer.
+    let text = "```\n```";
+    let r = make_code_block(&doc(text), text, range(4, 4), None);
+    assert_eq!(rendered(text, &r), "");
+    assert_eq!(r.caret, 0);
+    assert_eq!(r.edits, vec![TextEdit::delete(0..7)]);
+
+    // An unclosed fence at EOF (span 0..8, body 4..8): there is no closing
+    // fence line, so the minimal unwrap deletes just the opening fence
+    // (0..4) and the body bytes survive untouched.
+    let text2 = "```\ncode";
+    let r2 = make_code_block(&doc(text2), text2, range(4, 8), None);
+    assert_eq!(rendered(text2, &r2), "code");
+    assert_eq!(r2.caret, 0);
+    assert_eq!(r2.edits, vec![TextEdit::delete(0..4)]);
+}
+
+#[test]
 fn hr_and_table_insert_after_block() {
     // Ruling: the rule lands after the block as `eol eol "---" eol eol`
     // ("para" ends without a newline → exact "para\n\n---\n\n"); the caret
@@ -289,6 +310,13 @@ fn hr_and_table_insert_after_block() {
         out2.starts_with("para\n\n"),
         "block bytes unchanged: {out2:?}"
     );
+
+    // Ruling: on an EMPTY document the table lands at the caret with no
+    // leading or trailing eol padding; the caret sits in the header's
+    // first cell ('a' at 2).
+    let r3 = insert_table(&doc(""), "", 0, 1, 2);
+    assert_eq!(rendered("", &r3), "| a | b |\n| --- | --- |\n|   |   |");
+    assert_eq!(r3.caret, 2);
 }
 
 #[test]
