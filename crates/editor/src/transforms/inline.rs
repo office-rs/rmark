@@ -118,7 +118,13 @@ pub fn toggle_inline(
 
     // Wrap: snap non-visible endpoints (on markers, in gaps) to the
     // containing block's nearest visible offsets, then insert delimiters.
-    let visible = block_visible_ranges(doc, selection.start);
+    // A caret inside a block without inline content (fenced code, HTML,
+    // thematic break) must not receive delimiters.
+    let visible = match block_inlines_at(doc, selection.start) {
+        BlockInlines::NoInlineContent => return TransformResult::none_at(selection.start),
+        BlockInlines::Visible(ranges) => ranges,
+        BlockInlines::NoBlock => Vec::new(),
+    };
     wrap_range(doc, &selection, &visible, kind)
 }
 
@@ -151,6 +157,16 @@ pub fn toggle_code_span(doc: &Document, text: &str, selection: Range<usize>) -> 
                 anchor: Some(anchor),
             };
         }
+    }
+
+    // A caret inside a block without inline content (fenced code, HTML)
+    // must not receive a fence pair — neither for the empty-selection
+    // insert nor for the wrap below.
+    if matches!(
+        block_inlines_at(doc, selection.start),
+        BlockInlines::NoInlineContent
+    ) {
+        return TransformResult::none_at(selection.start);
     }
 
     if selection.is_empty() {
@@ -189,9 +205,10 @@ pub fn toggle_code_span(doc: &Document, text: &str, selection: Range<usize>) -> 
 
 /// Wrap the selection in a link: `[sel](url)` with an optional
 /// double-quoted title. An empty selection inserts `[](url)` with the
-/// caret after the `[`.
+/// caret after the `[`. A target inside a block without inline content
+/// (fenced code, HTML) no-ops with the caret unchanged.
 pub fn wrap_link(
-    _doc: &Document,
+    doc: &Document,
     text: &str,
     selection: Range<usize>,
     url: &str,
@@ -202,6 +219,14 @@ pub fn wrap_link(
         Some(title) => format!("]({url} \"{title}\")"),
         None => format!("]({url})"),
     };
+    // A caret inside a block without inline content (fenced code, HTML)
+    // must not receive link syntax.
+    if matches!(
+        block_inlines_at(doc, selection.start),
+        BlockInlines::NoInlineContent
+    ) {
+        return TransformResult::none_at(selection.start);
+    }
     if selection.is_empty() {
         // "[](url)" — the suffix already starts at the `]`.
         let edits = vec![TextEdit::insert(
@@ -253,7 +278,12 @@ fn wrap_chunks(doc: &Document, chunks: &[Range<usize>], kind: InlineKind) -> Tra
     let mut first_start: Option<usize> = None;
     let mut last_end = 0;
     for chunk in chunks {
-        let visible = block_visible_ranges(doc, chunk.start);
+        // A chunk inside a block without inline content (fenced code,
+        // HTML, thematic break) is skipped: no delimiters may land there.
+        let visible = match block_inlines_at(doc, chunk.start) {
+            BlockInlines::Visible(ranges) => ranges,
+            BlockInlines::NoInlineContent | BlockInlines::NoBlock => continue,
+        };
         let start = snap_to_visible(chunk.start, &visible, false);
         let end = snap_to_visible(chunk.end, &visible, true);
         if start >= end {
@@ -328,14 +358,30 @@ fn selection_chunks(doc: &Document, selection: &Range<usize>) -> Vec<Range<usize
     chunks
 }
 
-/// The visible source ranges of the top-level block containing `offset`
-/// (empty when the offset owns no block — a blank line).
-fn block_visible_ranges(doc: &Document, offset: usize) -> Vec<Range<usize>> {
+/// The inline-bearing state of the offset's containing top-level block.
+enum BlockInlines {
+    /// The offset owns no block (blank line, inter-block gap): nothing
+    /// constrains a transform there.
+    NoBlock,
+    /// The block carries no visible inline content (fenced code block,
+    /// HTML block, thematic break, an image-only run): a transform must
+    /// not insert into it.
+    NoInlineContent,
+    /// The block's visible source ranges, non-empty.
+    Visible(Vec<Range<usize>>),
+}
+
+fn block_inlines_at(doc: &Document, offset: usize) -> BlockInlines {
+    let Some(block) = doc.block_at(offset) else {
+        return BlockInlines::NoBlock;
+    };
     let mut ranges = Vec::new();
-    if let Some(block) = doc.block_at(offset) {
-        push_block_visible(&block.kind, &mut ranges);
+    push_block_visible(&block.kind, &mut ranges);
+    if ranges.is_empty() {
+        BlockInlines::NoInlineContent
+    } else {
+        BlockInlines::Visible(ranges)
     }
-    ranges
 }
 
 /// Push the visible ranges of every inline run a block kind carries.

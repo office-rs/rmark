@@ -276,3 +276,41 @@ fn none_at_is_a_noop_with_a_caret() {
     assert_eq!(r.caret, 7);
     assert_eq!(r.anchor, None);
 }
+
+#[test]
+fn bold_select_all_skips_code_block() {
+    // Select-all over a document with a fenced code block ("ab\n\n```\ncd
+    // \n```\nef": paragraphs 0..2 and 15..17, code block 4..14): only the
+    // inline-bearing paragraphs wrap; the code block's bytes — fences and
+    // body — are untouched. caret/anchor span the wrapped chunks' internal
+    // text (2..23 in the result).
+    let text = "ab\n\n```\ncd\n```\nef";
+    let d = doc(text);
+    let r = toggle_inline(&d, text, 0..17, InlineKind::Strong);
+    let out = rendered(text, &r);
+    assert_eq!(out, "**ab**\n\n```\ncd\n```\n**ef**");
+    assert_eq!(&out[8..18], "```\ncd\n```");
+    assert_eq!(r.caret, 23);
+    assert_eq!(r.anchor, Some(2));
+}
+
+#[test]
+fn caret_in_code_block_is_a_noop() {
+    // A caret inside a fenced code block (body 8..11 of the fixture) has
+    // no inline content to transform: Bold, Code, and Link all no-op with
+    // the caret unchanged — no delimiter may land in the code text.
+    let text = "ab\n\n```\ncd\n```\nef";
+    let d = doc(text);
+    let bold = toggle_inline(&d, text, 8..8, InlineKind::Strong);
+    assert!(bold.edits.is_empty());
+    assert_eq!(bold.caret, 8);
+    assert_eq!(bold.anchor, None);
+    let code = toggle_code_span(&d, text, 8..8);
+    assert!(code.edits.is_empty());
+    assert_eq!(code.caret, 8);
+    assert_eq!(code.anchor, None);
+    let link = wrap_link(&d, text, 8..8, "u", None);
+    assert!(link.edits.is_empty());
+    assert_eq!(link.caret, 8);
+    assert_eq!(link.anchor, None);
+}
