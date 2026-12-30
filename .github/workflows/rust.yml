@@ -25,7 +25,7 @@ jobs:
     # Linux runner 需要这两个头文件；rust-toolchain.toml 只钉 channel，
     # runner 自动装的工具链是最小配置，clippy 组件要显式补（幂等）。
     - name: Build
-      run: cargo build --workspace --verbose
+      run: cargo build --workspace --exclude rmark-web-view --exclude rmark-wasm-digest --verbose
     # 家族规则（spec §7）：分层表 + 文件规模/clippy 棘轮。棘轮基线在
     # Windows 本机记录，本步同时是 clippy 计数在 Linux 上的跨平台对账。
     # 金标摘要套件随后面的 cargo test --workspace 跑（字体子集已入库，
@@ -36,12 +36,12 @@ jobs:
         cargo xtask layers
         cargo xtask ratchet
     - name: Run tests
-      run: cargo test --workspace --verbose
+      run: cargo test --workspace --exclude rmark-web-view --exclude rmark-wasm-digest --verbose
 
   # 交叉 type-check：wasm 线的代码宿主 sweep 不编译，曾静默烂掉。cargo
-  # check 不链接，runner 上 rustup target add 即可。四个数据/解析层 crate
-  # 是 Plan A 阶段唯一承诺 wasm 可编译的面（layout/renderer/component 的
-  # wasm 面随 Plan B 的 web-view 落地再收口）。触发时机沿用省分钟政策
+  # check 不链接，runner 上 rustup target add 即可。数据/解析层四 crate 之外，
+  # Plan B 起收口 layout / renderer / component / export 的 wasm 面（web-view /
+  # wasm-digest 属第 7 层，见各自 job）。触发时机沿用省分钟政策
   # （tag / 手动 dispatch，不随 PR 触发）。
   cross-check:
     runs-on: ubuntu-latest
@@ -49,5 +49,28 @@ jobs:
     - uses: actions/checkout@v4
     - name: Install wasm32 target
       run: rustup target add wasm32-unknown-unknown
-    - name: Cross-check data/parse layer
-      run: cargo check -p rmark-highlight -p rmark-doc -p rmark-theme -p rmark-parser --target wasm32-unknown-unknown --verbose
+    - name: Cross-check wasm-facing crates
+      run: cargo check -p rmark-layout -p rmark-renderer -p rmark-component -p rmark-export -p rmark-wasm-digest -p rmark-web-view --target wasm32-unknown-unknown --verbose
+
+  # wasm 侧黄金摘要对账（spec §6.1，附录 C-8）：同一个摘要套件在
+  # wasm32 上重算并与 native 基线对账；漂移是平台浮点的发现，CI 只红不改基线。
+  digest-wasm:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install wasm32 target
+      run: rustup target add wasm32-unknown-unknown
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libfontconfig1-dev libfreetype6-dev
+    - uses: jetli/wasm-pack-action@v0.4.0
+      with:
+        version: '0.14.0'
+    - name: Build digest pkg
+      run: cd crates/wasm-digest && wasm-pack build --target nodejs --out-dir pkg --profile release-wasm
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Reconcile golden digests on wasm
+      run: node tools/digest-check.mjs

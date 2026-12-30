@@ -1,0 +1,32 @@
+{
+  "name": "rmark-web-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:sdk": "node ../web-view/sdk/build.mjs --wasm",
+    "dev": "vite",
+    "build": "vite build",
+    "build:pages": "vite build --base=/rmark/",
+    "preview": "vite preview",
+    "type-check": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "smoke:nogpu": "node scripts/smoke-nogpu.mjs"
+  },
+  "dependencies": {
+    "@office-rs/font-runtime": "^1.0.2",
+    "@office-rs/fonts-notosans": "^1.0.0",
+    "@office-rs/fonts-notosanscjksc": "^1.0.0",
+    "@office-rs/rmark": "file:../web-view/sdk",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "happy-dom": "^15.11.7",
+    "typescript": "~5.6.3",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.9",
+    "vue-tsc": "^2.2.0"
+  }
+}

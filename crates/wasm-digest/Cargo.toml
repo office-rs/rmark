@@ -1,0 +1,20 @@
+# Node-side golden digest surface (spec §6.1, appendix C-8): the same
+# layout digest the native golden suite computes, exported over
+# wasm-bindgen so `tools/digest-check.mjs` can reconcile the committed
+# baselines on wasm32. Presentation stack (imaging / vello) is forbidden
+# here by `xtask layers` — this crate folds geometry, it never draws.
+[package]
+name = "rmark-wasm-digest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rmark-doc = { workspace = true }
+rmark-parser = { workspace = true }
+rmark-theme = { workspace = true }
+rmark-layout = { workspace = true }
+wasm-bindgen = { workspace = true }

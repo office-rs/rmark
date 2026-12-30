@@ -29,3 +29,33 @@ cargo bench -p rmark-parser -p rmark-layout
 ```
 
 criterion 报告存于 `target/criterion/`。
+
+## wasm 体积（2026-12-30）
+
+rword 基线（rmark 的绝对预算门，`cargo xtask wasm-size` 机器检查）：
+
+- `rword_web_view_bg.wasm` = **9,687,331 B**（原始 `.wasm` 字节）
+- rword HEAD `49a45839`；本机 `crates/web-view/sdk/wasm/` 产物时间 2026-12-29 21:11
+- 口径：`wasm-pack build --target web --profile release-wasm`（opt-level 2 / lto / 单 CGU），
+  **不含字体与 `@office-rs/font-runtime`**（字体是独立资产，不计入体积预算，spec §3）
+
+rmark 的门（Plan B Task 10 落数）：`full ≤ 9,687,331`、`view ≤ full`；基线文件
+`xtask/wasm-size-baseline.txt`，`full`/`view` 两行由干净重建后 `--record` 写入。
+
+### rmark 实测（2026-12-30，Plan B Task 10）
+
+干净重建（`rm -rf sdk/wasm sdk/wasm-view && npm run build:wasm && npm run build:wasm:view`，
+即 `wasm-pack build .. --target web --out-dir sdk/<dir> --profile release-wasm`，/view 加
+`--no-default-features`），`cargo xtask wasm-size --record` 落基线：
+
+| 产物 | 原始字节 | brotli（Node zlib 默认 q11） | rword 预算 |
+|---|---|---|---|
+| full（`sdk/wasm/`） | **6,057,816** | 2,134,277 | 9,687,331（62.5%） |
+| view（`sdk/wasm-view/`，`--no-default-features`） | **6,057,816** | 2,134,277 | ≤ full ✓（相等） |
+
+- `view == full`：一期没有 `editing` feature，两个构建内容一致（spec §5.14：
+  双入口形态从一期落地，/view 的体积差异随二期 `rmark-editor` 出现）。
+- 口径：原始 `.wasm` 字节（wasm-opt `-O4` 之后），不含字体与 font-runtime；
+  brotli 仅为参考数字（`node:zlib brotliCompressSync` 默认参数）。
+- 复测命令：`cd crates/web-view/sdk && rm -rf wasm wasm-view && npm run
+  build:wasm && npm run build:wasm:view && cd ../../../.. && cargo xtask wasm-size --record`。

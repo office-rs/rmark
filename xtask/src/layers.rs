@@ -44,6 +44,7 @@ pub const LAYERS: &[(&str, u8)] = &[
     ("rmark-xilem-view", 7),
     ("rmark-gpui-view", 7),
     ("rmark-web-view", 7),
+    ("rmark-wasm-digest", 7),
     ("rmark-file", 7),
     // 8 — hosts.
     ("rmark-xilem-app", 8),
@@ -84,6 +85,13 @@ pub const FORBIDDEN_DEPS: &[(&str, &str)] = &[
     ("rmark-component", "pulldown-cmark"),
     ("rmark-export", "parley"),
     ("rmark-export", "vello"),
+    // Web line (spec §5.13, appendix C): web-view may carry the vello /
+    // imaging replay stack for GPU presentation, but never the parser;
+    // wasm-digest only folds layout digests and must stay clear of the
+    // presentation stack entirely.
+    ("rmark-web-view", "pulldown-cmark"),
+    ("rmark-wasm-digest", "imaging"),
+    ("rmark-wasm-digest", "vello"),
 ];
 
 /// One workspace member and its edges to other workspace members.

@@ -1,0 +1,9 @@
+# wasm-size ratchet baseline (raw .wasm bytes, `cargo xtask wasm-size`).
+# Absolute budget: rword rmark_web_view_bg.wasm = 9,687,331 B
+#   (rword HEAD 49a45839, built 2026-12-29 21:11 on this machine,
+#    wasm-pack --profile release-wasm: opt-level 2 / lto / 1 codegen unit).
+# Scope: raw .wasm bytes only — fonts and the font-runtime JS package are
+# separate assets and never counted. The `full` / `view` lines below are
+# recorded from a clean release-wasm build of rmark (see Plan B Task 10).
+full 6057816
+view 6057816

@@ -1,0 +1,46 @@
+<script setup lang="ts">
+// Status chrome: revision, selection size, CPU-fallback badge, pending.
+import type { useRmark } from '../composables/useRmark';
+
+const props = defineProps<{ rmark: ReturnType<typeof useRmark> }>();
+</script>
+
+<template>
+  <footer class="status-bar">
+    <span>rev {{ props.rmark.revision.value }}</span>
+    <span v-if="props.rmark.selectionLen.value > 0">
+      {{ props.rmark.selectionLen.value }} chars selected
+    </span>
+    <span v-if="props.rmark.cpuFallback.value" class="badge cpu">CPU fallback</span>
+    <span v-if="props.rmark.pending.value" class="badge pending">排版中…</span>
+  </footer>
+</template>
+
+<style scoped>
+.status-bar {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-chrome);
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.badge.cpu {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.badge.pending {
+  background: var(--hover);
+  color: var(--fg);
+}
+</style>

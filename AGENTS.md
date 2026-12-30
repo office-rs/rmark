@@ -9,11 +9,11 @@ rmark is the office-rs family's markdown member: a Rust + GPU markdown
 **library** (not an app). It owns source text, parsing, layout and
 rendering; hosts own the window/event loop and forward events. One kernel,
 two targets: native (imaging Scene → Vello) and web (WASM + WebGPU, vello_cpu
-fallback) must lay out identically — the golden digest suite pins that.
-Phase 1 (this repo's current state) is the read-only headless kernel:
-`Source` → parse → layout → `DocumentLayout` → Scene, plus a read-only
-`MarkdownComponent`. Editing is phase 2; adapters (xilem / gpui / web) are
-later plans.
+fallback) must lay out identically — the golden digest suite pins that
+(native tests + the node-side `tools/digest-check.mjs`). The read-only
+headless kernel (Plan A) and the web line (Plan B: `rmark-web-view`,
+`@office-rs/rmark` SDK, `rmark-web-app`) are DONE. Editing is phase 2;
+xilem / gpui adapters are Plan C.
 
 ## Golden Rules
 
@@ -21,7 +21,8 @@ later plans.
    machine-checked by `cargo xtask layers`. Never reach past a facade:
    `rmark-component` for interactive hosts, `rmark-export` for headless
    hosts. `rmark-layout` never depends on parley / vello / imaging /
-   syntect / pulldown-cmark (xtask `FORBIDDEN_DEPS`).
+   syntect / pulldown-cmark; web-view never carries pulldown-cmark;
+   wasm-digest never carries imaging/vello (xtask `FORBIDDEN_DEPS`).
 2. **Source is the truth.** `rmark_doc::Source` is never normalized: line
    endings, whitespace, tabs — every byte the user wrote stays. The block
    tree is a derived read-only model; only the parser writes it.
@@ -52,6 +53,13 @@ cargo bench -p rmark-parser -p rmark-layout   # criterion benches; baseline docs
 cargo xtask layers               # layer rule (table in xtask/src/layers.rs)
 cargo xtask ratchet              # size/in-file-test/clippy stock may only shrink
 cargo xtask ratchet --update     # re-baseline after a deliberate shrink
+cargo xtask wasm-size            # wasm artifact ratchet (baseline xtask/wasm-size-baseline.txt)
+
+# web line
+node tools/digest-check.mjs      # wasm-side golden digests (build the pkg first: see the script's header)
+cd crates/web-view/sdk && npm ci && npm run build && npm test   # SDK (wasm-pack ×2 + tsc + vitest)
+cd crates/web-app && npm ci && npm run dev      # reference host on :8090
+cd crates/web-app && npm run type-check && npm test && npm run smoke:nogpu
 ```
 
 ## Architecture
@@ -66,8 +74,11 @@ cargo xtask ratchet --update     # re-baseline after a deliberate shrink
 | 3 render | `rmark-renderer` | `DocumentLayout` → `imaging::record::Scene` + chrome |
 | 5 facade | `rmark-component` | `MarkdownComponent` (read-only phase 1) |
 | 5 facade | `rmark-export` | `to_html` / `render_to_scene` (peer of component) |
+| 7 web | `rmark-web-view` | wasm factories, WebGPU replay + vello_cpu fallback, callback bridge |
+| 7 web | `rmark-wasm-digest` | node-side golden digest surface (`tools/digest-check.mjs`) |
+| 8 host | `crates/web-app` | Vite + Vue 3 reference host (npm package, not a crate) |
 | dev | `rmark-corpus` | deterministic markdown corpus for tests/benches |
-| dev | `xtask` | layers/ratchet rule enforcement |
+| dev | `xtask` | layers/ratchet/wasm-size rule enforcement |
 
 Machine-checked: `cargo xtask layers`. Full layer table and rules:
 `xtask/src/layers.rs`. Design authority: spec §5.1.
@@ -79,8 +90,10 @@ Read the matching file BEFORE working in an area:
 | Task area | Read first |
 |---|---|
 | Architecture questions / any design ruling | docs/superpowers/specs/2026-12-29-rmark-architecture-design.md (the spec) |
-| Architecture overview / perf baseline | docs/design/01-architecture-overview.md · docs/design/perf-baseline.md |
-| Next work | Plan A (headless kernel) is DONE and merged; next: Plan B/C adapters, plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
+| Architecture overview / perf + wasm baseline | docs/design/01-architecture-overview.md · docs/design/perf-baseline.md |
+| Web line (SDK/adapter/host) design | docs/design/02-web-sdk-and-adapters.md |
+| Web adapter internals (contracts) | crates/web-view/AGENTS.md |
+| Next work | Plans A+B are DONE and merged; next: Plan C (xilem/gpui adapters), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
@@ -89,8 +102,14 @@ Read the matching file BEFORE working in an area:
 
 - Workspace-level `cargo test` needs `-j 2` (link.exe error 1102 above that).
 - clippy needs `--no-deps` (dies in the dependency stage otherwise).
-- PATH `npm` is 6.14.9, shadowing node's bundled npm 11 — lockfile
-  operations must use the bundled npm (matters when the web line lands).
+- `npm`/`node` PATH quirks: verify `npm --version` is 11.x; the lockfiles of
+  `crates/web-view/sdk` and `crates/web-app` must resolve to the PUBLIC
+  registry (npmjs) — a dev-machine mirror in `resolved:` breaks `npm ci` on
+  runners.
+- wasm-pack outputs (`crates/web-view/sdk/wasm*/`, `crates/wasm-digest/pkg/`)
+  are gitignored build products — never commit them.
+- CPU-fallback instances cannot draw images (`provideImage` → false):
+  blocks stay placeholders on the CPU path.
 - `py -3.1` is the launcher for Python 3.14; bare `python`/`pip` on PATH is
   Cygwin 2.7 — NEVER bare `pip`.
 - Golden tests use `FontLoader::new_wasm()` + committed font subsets, so

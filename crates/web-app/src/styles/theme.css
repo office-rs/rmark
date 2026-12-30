@@ -1,0 +1,29 @@
+/* The host chrome theme: [data-theme] on <html> flips the variables.
+   The canvas's own colors ride the SDK's theme, not these. */
+
+:root,
+:root[data-theme='light'] {
+  --bg: #ffffff;
+  --bg-chrome: #f6f6f8;
+  --fg: #1a1a1e;
+  --fg-muted: #6b6b74;
+  --border: #d9d9e0;
+  --hover: #e8e8ee;
+  --accent: #2f6fEb;
+  --danger: #c0392b;
+  --warn-bg: #fdf3d7;
+  --warn-fg: #8a6d1a;
+}
+
+:root[data-theme='dark'] {
+  --bg: #1e1e22;
+  --bg-chrome: #17171a;
+  --fg: #e4e4ea;
+  --fg-muted: #9a9aa4;
+  --border: #33333a;
+  --hover: #2a2a31;
+  --accent: #6aa0ff;
+  --danger: #e06055;
+  --warn-bg: #3a3020;
+  --warn-fg: #e8c26a;
+}

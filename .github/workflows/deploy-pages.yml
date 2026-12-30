@@ -1,0 +1,104 @@
+name: Deploy Web App to GitHub Pages
+
+# 把 crates/web-app 构建为静态站点并部署到 GitHub Pages 项目页。
+# 部署 URL：https://office-rs.github.io/rmark/
+#
+# 前置条件（一次性配置）：
+#   仓库 Settings → Pages → Build and deployment → Source 选 "GitHub Actions"。
+#
+# 触发：仅手动 dispatch（私有仓库省额度策略；恢复 push 自动部署时取消
+# 下方 push 段的注释）。
+#
+# 注意：lockfile 的 resolved 必须指向公共 registry（不能是开发者局域网
+# 镜像，runner 访问不到会直接崩）；@office-rs/* 依赖已发布到公共 npm。
+
+on:
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - 'crates/web-app/**'
+  #     - 'crates/web-view/**'
+  #     - 'crates/{doc,parser,theme,highlight,layout,renderer,component,export}/**'
+  #     - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: '0.14.0'
+
+      # office-rs-fonts 在 native 侧走 fontconfig/freetype（与 rust.yml 同款）。
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libfreetype6-dev
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # build.mjs --wasm 含 tsc，依赖 SDK 自己的 devDependencies；无 npm
+      # workspaces，两个包各自 npm ci（按提交的 lockfile 确定性安装）。
+      - name: Install SDK deps
+        working-directory: crates/web-view/sdk
+        run: npm ci --no-audit --no-fund
+
+      - name: Install web-app deps
+        working-directory: crates/web-app
+        run: npm ci --no-audit --no-fund
+
+      # build:sdk = build.mjs --wasm：wasm-pack 两套产物（full + /view）+
+      # tsc + dist 组装；SDK index 经动态 import('./wasm/rmark_web_view.js')
+      # 加载 wasm。@office-rs/rmark 经 file:../web-view/sdk 进来。
+      - name: Build wasm SDK
+        working-directory: crates/web-app
+        run: npm run build:sdk
+
+      # wasm 体积棘轮在 CI 把门（spec §3，附录 C-9）：full ≤ rword 基线、
+      # view ≤ full。基线文件 xtask/wasm-size-baseline.txt 已入库。
+      - name: wasm size gate
+        run: cargo xtask wasm-size
+
+      - name: Build pages bundle
+        working-directory: crates/web-app
+        run: npm run build:pages
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: crates/web-app/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

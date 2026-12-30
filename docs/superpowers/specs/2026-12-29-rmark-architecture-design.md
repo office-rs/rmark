@@ -420,3 +420,19 @@ TS SDK 选项（`Rmark.init(el, opts)`）：`editable`、`mode`、`theme`、`fon
 | B-9 | 测试文件位置未定 | 单元测试放 `src/*_tests.rs`、集成测试放 `tests/`：ratchet 不扫这两类，否则内嵌测试块超过 300 行即失败 | rword `ratchet.rs` 的 `MAX_INLINE_TEST_LINES` / `SKIPPED_DIRS` |
 | B-10 | wasm 体积基线 Phase 0 实测 | 挪到 Plan B（web 线）第一个任务：rmark 在 Plan A 没有 wasm 产物，而实测要本机完整构建 rword SDK | 范围对齐 |
 | B-11 | （新增约束）`imaging_vello_cpu` 不能画图片（`UnsupportedImageBrush`） | Web CPU 回退路径上图片显示占位框，rword 同样如此；Plan B 的验收口径据此写 | imaging_vello_cpu 0.0.1 源码 |
+
+## 附录 C：Web 线决议（2026-12-30，写 Plan B 时对照 rword web 线源码核实后）
+
+| # | 决议 | 依据 |
+|---|---|---|
+| C-1 | 字体默认**不连第三方 CDN**：SDK 裸 `init` 零清单，`fontSlices.includeDefaultNoto: true` 为显式 opt-in；参考宿主走 vite 插件 + npm 资产包通道（`@office-rs/fonts-notosans` / `-notosanscjksc`），Pages 演示不依赖 CDN | §3 原写"CDN 清单（默认）"与家族 2026-10-16 裁定冲突，以家族为准 |
+| C-2 | DPR 缩放在 adapter 重放时施加（`imaging::record::replay_transformed(scene, sink, Affine::scale(dpr))`），component / layout 始终在 CSS px 工作；`MarkdownConfig.scale_factor` 保留给二期 zoom | 零内核改动。rword 把 zoom × scale 烘进 layout 是因为它有页位图缓存键 |
+| C-3 | CPU 回退：整视口 vello_cpu 光栅，8M 像素上限（超限降采样光栅后 `drawImage` 放大），无页位图缓存（rmark 无"页"）；图片在 CPU 实例上不加载——`provideImage` 返回 false，显示占位 | imaging_vello_cpu 不能画 image brush；缓存留作性能后续 |
+| C-4 | WebGPU 探测顺序：先 `request_adapter` 再 `create_surface`——同一张 canvas 失败后仍可取 2d context 做 CPU 回退 | rword `WebGpuRenderTarget::new` 的顺序契约 |
+| C-5 | SDK 双入口 `.` / `./view`，共享 `src/core.ts`，由入口决定加载哪份 wasm（`wasm/` 完整、`wasm-view/` 关 `editing`）；一期两者 API 相同，`RmarkEditor` 类型二期出现 | §5.14 |
+| C-6 | 输入：canvas 自持键盘焦点（`tabIndex=0`），无 IME 透明层（只读）；复制走 canvas 的 `copy` 事件写 `text/plain` + `text/markdown`；尺寸走 `ResizeObserver` + `matchMedia(resolution)` 监听 DPR | rword 用 window.resize；rmark 的容器会被侧栏改变，需要 RO |
+| C-7 | `render_frame() -> 0 \| ms \| -1` + Proxy kick + 回调微任务延迟（`onLayoutComplete` 用宏任务），照抄 rword | wasm 导出持有 RefCell，同步回调重入会 panic |
+| C-8 | node 侧黄金摘要：`rmark-wasm-digest` crate（`--target nodejs`）+ `tools/digest-check.mjs` 对账同一套 baseline；CI job。漂移 = 平台浮点差异的**发现**，不是重基线 | §6.1 "wasm 必须相同摘要"要机械化 |
+| C-9 | wasm 体积基线：rword 本机构建产物 **9,687,331 B**（HEAD `49a45839`，2026-12-29 21:11，release-wasm profile，opt-level 2）；rmark 门 = full ≤ 该值、view ≤ full；`cargo xtask wasm-size` | §3 口径落成数字 |
+| C-10 | 已知限制：三条字体通道没有等宽字族，web 上代码块暂用正文字体渲染；后续可加 `@office-rs/fonts-notosansmono` 通道 | office-rs/fonts 现状 |
+| C-11 | `rmark-web-view` / `rmark-wasm-digest` 不进 native sweep（CI `--exclude`）；wasm 交叉 check 覆盖 layout / renderer / component / export / web-view / wasm-digest | rword 同款 |

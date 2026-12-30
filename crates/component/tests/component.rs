@@ -463,3 +463,116 @@ fn click_then_move_does_not_drag_select() {
         "a link click must not leave a stale drag anchor"
     );
 }
+
+// ----- the progressive-idle path must answer geometry queries -----
+
+#[test]
+fn idle_progressive_layout_answers_geometry_queries() {
+    let para = "para with enough words to wrap across the layout width repeatedly.\n\n";
+    let text = format!("# Title\n\n{0}{0}{0}{0}{0}{0}{0}{0}## Sub\n\n{0}{0}{0}{0}{0}{0}{0}{0}tail", para);
+    let mut c = MarkdownComponent::new_native(MarkdownConfig {
+        progressive: rmark_component::Progressive::Idle,
+        viewport_width: 800.0,
+        viewport_height: 600.0,
+        ..MarkdownConfig::default()
+    });
+    let fonts = support::golden::golden_fonts();
+    c.register_font_data(fonts.0);
+    c.register_font_data(fonts.1);
+    c.load_source(&text);
+
+    // Drive the loop like a host: render until nothing is pending.
+    let mut target = RecordingTarget { scenes: 0 };
+    for _ in 0..200 {
+        c.render(&mut target);
+        match c.needs_frame() {
+            FrameNeed::None => break,
+            _ => {}
+        }
+    }
+    assert!(!c.layout().pending, "idle backfill must complete");
+    assert!(c.layout().blocks.len() >= 5, "blocks laid: {}", c.layout().blocks.len());
+
+    // Geometry queries must answer on the idle-laid layout.
+    let visible = c.visible_source_range();
+    assert!(!visible.is_empty(), "visible range must not be empty");
+    let rect = c
+        .rect_of(visible.start)
+        .unwrap_or_else(|| panic!("rect_of({}) must answer", visible.start));
+    assert!(rect.width() > 0.0);
+    let (x, y) = center(rect);
+    let hit = c.hit_test(x, y).expect("hit_test at a laid rect must answer");
+    assert!(visible.contains(&hit.source_offset) || hit.source_offset >= visible.start);
+    // scrollToAnchor must move the scroll on the idle path too.
+    assert!(c.scroll_to_anchor("sub"), "anchor must resolve");
+    assert!(c.scroll_position().1 > 0.0, "anchor scroll must move");
+}
+
+#[test]
+fn hit_test_answers_at_scrolled_positions() {
+    let text = "# T\n\npara one\n\n```rust\nfn main() {}\n```\n\n## Sub\n\npara two\n\n- item a\n- item b\n\n> quote\n\n| h1 | h2 |\n|---|---|\n| a | b |\n";
+    let mut c = component(text);
+    render_once(&mut c);
+    // Scroll so the code block region is mid-viewport, then hit-test a
+    // point over EVERY block via rectOf centers — every hit's offset must
+    // map back into the block the rect came from.
+    let total = c.layout().total_height;
+    let mut y = 40.0;
+    while y < total {
+        c.scroll_to(0.0, y);
+        render_once(&mut c);
+        let viewport_h = 600.0;
+        let mut vy = 20.0;
+        while vy < viewport_h {
+            if let Some(hit) = c.hit_test(300.0, vy) {
+                let doc_hit = hit.source_offset;
+                // The hit's own rect must contain the point in VIEWPORT
+                // space (rect_of subtracts scroll).
+                if let Some(r) = c.rect_of(doc_hit) {
+                    assert!(
+                        r.y0 - 1.0 <= vy && vy <= r.y1 + 1.0,
+                        "hit offset {} rect {:?} must cover viewport y {} (scroll {})",
+                        doc_hit, r, vy, c.scroll_position().1
+                    );
+                }
+            }
+            vy += 90.0;
+        }
+        y += 120.0;
+    }
+}
+
+#[test]
+fn hit_test_after_deep_scroll_hits_the_visible_block() {
+    // The web acceptance found: at scroll ≈ 971, hitTest(152, 24) — whose
+    // doc-space point (152, 995) sits in the code block — returned the
+    // welcome paragraph's offset. Reproduce natively.
+    let text = "# rmark 参考文档\n\n欢迎使用 rmark —— Rust + GPU 的 markdown 查看器。这份样例文档覆盖常用语法。\n\n## 文本格式\n\n普通段落带有粗体、斜体、删除线和 inline code。\n\n## 列表\n\n1. 有序列表第一项\n2. 有序列表第二项\n\n## 代码块\n\n```rust\nfn main() {\n    let greeting = \"hi\";\n    println!(\"{greeting}\");\n}\n```\n\n## 脚注\n\n脚注引用[^1]。\n\n[^1]: 脚注定义。\n";
+    let mut c = component(text);
+    render_once(&mut c);
+    let code_offset = {
+        // Any offset inside the code block body ("fn main").
+        let at = c.source().text().find("fn main").expect("code body") as usize;
+        at
+    };
+    c.scroll_to_source(code_offset);
+    render_once(&mut c);
+    let scroll = c.scroll_position().1;
+    let rect = c.rect_of(code_offset).expect("code rect");
+    // The hit point: the code rect's own viewport position.
+    let (x, vy) = (rect.x0 + 60.0, rect.y0 + 12.0);
+    eprintln!("scroll={scroll} rect={rect:?} hit_point=({x},{vy}) doc_y={}", vy + scroll);
+    eprintln!("layout blocks containing doc_y:");
+    let layout = c.layout();
+    for b in &layout.blocks {
+        if b.rect.y0 <= vy + scroll && vy + scroll <= b.rect.y1 {
+            eprintln!("  span={:?} rect={:?}", b.span, b.rect);
+        }
+    }
+    let hit = c.hit_test(x, vy).expect("hit at the code rect must answer");
+    assert!(
+        c.code_block_source_at(hit.source_offset).is_some(),
+        "hit at the code rect (viewport {vy}, scroll {scroll}) must land in the code block, got offset {}",
+        hit.source_offset
+    );
+}

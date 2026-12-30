@@ -1,0 +1,47 @@
+# rmark-web-view — the web adapter (spec §5.13, appendix C): wasm-bindgen
+# factories over MarkdownComponent, WebGPU presentation via vello replay
+# with a vello_cpu canvas fallback, and the callback bridge the TS SDK
+# speaks. Layer 7 (adapters): depends on the kernel upward, never imported
+# by anything in the workspace. wasm builds go through wasm-pack
+# (--target web); native `cargo test` covers the target-independent logic
+# (options parsing, dual-target dispatch, JSON payload builders) that the
+# plan deliberately keeps ungated.
+[package]
+name = "rmark-web-view"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "rmark_web_view"
+
+[dependencies]
+rmark-doc = { workspace = true }
+rmark-parser = { workspace = true }
+rmark-theme = { workspace = true }
+rmark-layout = { workspace = true }
+rmark-renderer = { workspace = true }
+rmark-component = { workspace = true }
+# Scene IR + replay sinks (spec §5.5): the adapter consumes Scenes.
+imaging = { workspace = true }
+imaging_vello = { workspace = true }
+imaging_vello_cpu = { workspace = true }
+vello = { workspace = true }
+peniko = { workspace = true }
+kurbo = { workspace = true }
+web-time = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true }
+wgpu = { workspace = true }
+
+# wasm-opt pass: family baseline profile (rword same settings).
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O4", "--enable-bulk-memory"]
+
+[package.metadata.wasm-pack.profile.dev]
+wasm-opt = false

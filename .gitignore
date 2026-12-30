@@ -23,3 +23,15 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 .superpowers/
+
+# wasm-pack outputs (Plan B): built per machine / in CI, never committed.
+crates/wasm-digest/pkg/
+crates/web-view/sdk/wasm/
+crates/web-view/sdk/wasm-view/
+crates/web-view/sdk/dist/
+crates/web-view/sdk/node_modules/
+crates/web-app/node_modules/
+crates/web-app/dist/
+crates/web-app/test-results/
+# vitest cache leaked by a root-level run
+node_modules/

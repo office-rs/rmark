@@ -1,0 +1,74 @@
+name: No-GPU smoke
+
+# 无 GPU 像素断言冒烟（附录 C-3）：--disable-gpu 的 headless Chrome 打开
+# 生产构建的 web-app，SDK 必须自动落入 vello_cpu 回退、完成初始化、且画布
+# 真实画出内容（≥3 distinct colors——rofd/rword 坑 8：只断言 console 标记
+# 的冒烟在静默丢帧事故下仍是绿灯）。这条守卫守住 CPU 回退路径最严重的
+# 缺陷类别，随 CPU 路径改动常跑。
+#
+# 触发策略与 rust.yml 同款（私库省额度）：v* tag + 手动 dispatch。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nogpu-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml（钉 1.98.1）由 rustup 按目录解析；rustup show
+      # 触发安装缺失的钉版工具链，target 显式加到该工具链（wasm-pack 调
+      # cargo 时才找得到 wasm32 std）。
+      - name: Install pinned toolchain + wasm32 target
+        run: |
+          rustup show
+          rustup target add wasm32-unknown-unknown --toolchain "$(rustup show active-toolchain | cut -d' ' -f1)"
+
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: '0.14.0'
+
+      # office-rs-fonts 在 native 侧走 fontconfig/freetype（与 rust.yml 同款）。
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libfreetype6-dev
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # 无 npm workspaces：SDK 与 web-app 各自 npm ci（lockfile 必须指向
+      # 公共 registry）。
+      - name: Install SDK deps
+        working-directory: crates/web-view/sdk
+        run: npm ci --no-audit --no-fund
+
+      - name: Install web-app deps
+        working-directory: crates/web-app
+        run: npm ci --no-audit --no-fund
+
+      # build:sdk = build.mjs --wasm：--wasm 强制 wasm-pack（平跑 build 在
+      # sdk/wasm 已存在时跳过 wasm-pack；CI 上无产物目录，强制只是双保险）。
+      - name: Build wasm SDK
+        working-directory: crates/web-app
+        run: npm run build:sdk
+
+      # ubuntu-latest 自带 Google Chrome（/usr/bin/google-chrome）；smoke
+      # 脚本默认找 Windows 安装位，必须显式指路。smoke 自建产物 + vite
+      # preview（严格端口，用完即关）——无需后台 dev server 步骤。
+      - name: No-GPU smoke
+        working-directory: crates/web-app
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run smoke:nogpu

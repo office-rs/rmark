@@ -8,6 +8,7 @@
 
 mod layers;
 mod ratchet;
+mod wasm_size;
 
 fn main() {
     std::process::exit(run());
@@ -18,8 +19,9 @@ fn run() -> i32 {
     match args.first().map(String::as_str) {
         Some("layers") => layers::command(),
         Some("ratchet") => ratchet::command(&args[1..]),
+        Some("wasm-size") => wasm_size::command(&args[1..]),
         _ => {
-            eprintln!("usage: cargo xtask <layers|ratchet>");
+            eprintln!("usage: cargo xtask <layers|ratchet|wasm-size>");
             2
         }
     }

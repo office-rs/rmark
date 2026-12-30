@@ -178,10 +178,10 @@ impl HitTest for CodeBlockLayout {
             .iter()
             .find(|cell| x >= cell.x && x < cell.x + cell.advance)
             .or_else(|| line.cells.last())?;
-        Some(crate::geometry::snap_to_char_start(
-            &self.flat.text,
-            self.flat.source_of(cell.flat.start),
-        ))
+        // The offset is a SOURCE offset (the caller snaps it against the
+        // real source text — snapping here against the block's flat text
+        // would walk it down to the flat length).
+        Some(self.flat.source_of(cell.flat.start))
     }
 
     fn rect_of(&self, source: usize) -> Option<Rect> {

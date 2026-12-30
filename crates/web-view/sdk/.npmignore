@@ -1,0 +1,4 @@
+# Published via files: ["dist/"] in package.json; this file documents the
+# same boundary for npm pack runs from a checkout.
+*
+!dist/

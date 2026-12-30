@@ -10,6 +10,10 @@ members = [
     "crates/renderer",
     "crates/component",
     "crates/export",
+    # Web line (Plan B): node-side golden digest surface; wasm-only, never
+    # in the native sweep (spec appendix C-11).
+    "crates/wasm-digest",
+    "crates/web-view",
     # Workspace rule enforcement (`cargo xtask layers` / `ratchet`); never shipped.
     "xtask",
 ]
@@ -47,6 +51,20 @@ two-face = { version = "0.4", default-features = false }
 criterion = { version = "0.5", default-features = false }
 # Monotonic clock on wasm (`Instant` has no wasm32 binding).
 web-time = "1"
+# Web line (Plan B): JS bindings for the adapter and digest crates.
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "HtmlCanvasElement", "DomRect", "console", "CanvasRenderingContext2d", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d", "ImageData"] }
+# GPU presentation stack for the web adapter (spec §5.13): vello replays
+# the Scene into a wgpu texture; wgpu drives the browser WebGPU surface.
+# Versions pinned with rword — bumping vello past 0.8.x is a family-wide
+# decision, not a per-repo bump.
+vello = "0.8.0"
+wgpu = { version = "28.0.0", features = ["webgpu", "wgsl", "fragile-send-sync-non-atomic-wasm"] }
+imaging_vello = "0.0.1"
+# CPU fallback presentation (Plan B Task 4): vello_cpu whole-viewport raster.
+imaging_vello_cpu = "0.0.1"
 
 # Workspace members (path deps; keys match package names).
 rmark-corpus = { path = "crates/corpus" }

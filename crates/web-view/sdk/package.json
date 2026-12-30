@@ -1,0 +1,53 @@
+{
+  "name": "@office-rs/rmark",
+  "version": "0.1.0",
+  "description": "Rmark markdown viewer SDK — WebAssembly + WebGPU (vello_cpu fallback)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./view": {
+      "types": "./dist/index.view.d.ts",
+      "import": "./dist/index.view.js",
+      "default": "./dist/index.view.js"
+    },
+    "./outline": {
+      "types": "./dist/src/outline.d.ts",
+      "import": "./dist/src/outline.js",
+      "default": "./dist/src/outline.js"
+    }
+  },
+  "files": [
+    "dist/"
+  ],
+  "scripts": {
+    "build:wasm": "wasm-pack build --target web --out-dir sdk/wasm --profile release-wasm ..",
+    "build:wasm:view": "wasm-pack build .. --target web --out-dir sdk/wasm-view --profile release-wasm --no-default-features",
+    "build": "node build.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "node build.mjs"
+  },
+  "keywords": [
+    "wasm",
+    "markdown",
+    "webgpu",
+    "viewer"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@office-rs/font-runtime": "^1.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "jsdom": "^25.0.1",
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.9"
+  }
+}

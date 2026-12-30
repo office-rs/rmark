@@ -1,0 +1,28 @@
+/* Base chrome reset (the canvas owns its own rendering; this styles the
+   app's DOM chrome only). */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  font-family:
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 14px;
+  color: var(--fg);
+  background: var(--bg-chrome);
+}
+
+#app {
+  height: 100%;
+}
