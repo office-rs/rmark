@@ -7,11 +7,16 @@ mod history;
 mod motion;
 mod text_edit;
 
+pub mod transforms;
+
 pub use history::{Group, GroupKind, History};
 pub use motion::{
     line_end, line_start, next_char, next_word_start, prev_char, prev_word_start, word_range_at,
 };
 pub use text_edit::{apply_edit, apply_edits, EditError, TextEdit};
+pub use transforms::{
+    delimiter_for, toggle_code_span, toggle_inline, wrap_link, InlineKind, TransformResult,
+};
 
 #[cfg(test)]
 #[path = "text_edit_tests.rs"]

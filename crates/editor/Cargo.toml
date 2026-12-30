@@ -11,3 +11,8 @@ description = "TextEdit, coalescing undo history, and cursor motion over source 
 # queries the derived tree through it.
 [dependencies]
 rmark-doc.workspace = true
+
+# Tests parse fixtures through the one parse entry (dev-only: the layer
+# edge is reported, not fatal — xtask layers).
+[dev-dependencies]
+rmark-parser.workspace = true

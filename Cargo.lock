@@ -6566,6 +6566,7 @@ name = "rmark-editor"
 version = "0.1.0"
 dependencies = [
  "rmark-doc",
+ "rmark-parser",
 ]
 
 [[package]]
