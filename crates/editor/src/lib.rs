@@ -15,7 +15,10 @@ pub use motion::{
 };
 pub use text_edit::{apply_edit, apply_edits, EditError, TextEdit};
 pub use transforms::{
-    delimiter_for, toggle_code_span, toggle_inline, wrap_link, InlineKind, TransformResult,
+    delimiter_for, indent_item, insert_horizontal_rule, insert_image, insert_table, join_blocks,
+    make_code_block, set_heading, split_block, table_delete_column, table_delete_row,
+    table_insert_column, table_insert_row, toggle_blockquote, toggle_code_span, toggle_inline,
+    toggle_list, wrap_link, InlineKind, ListKind, TransformResult,
 };
 
 #[cfg(test)]
