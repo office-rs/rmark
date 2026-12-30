@@ -34,19 +34,27 @@ if (!window.ResizeObserver) {
 }
 
 function makeInstance() {
+  // The wasm handle owns the text: `state` models the kernel's side of
+  // the contract (edits mutate the text and fire the captured onChange)
+  // so the SDK's source() cache behavior is observable.
+  const state = { text: '', revision: 1 };
   const calls = {
     transforms: [] as Array<{ name: string; args: string | null }>,
     results: true as boolean,
     setMode: [] as number[],
     formatChangeCb: null as ((payload: unknown) => void) | null,
+    onChangeCb: null as ((revision: number) => void) | null,
   };
   const inst: WasmMarkdown & Partial<WasmMarkdownEditing> = {
     render_frame: () => -1,
     handle_resize: () => {},
     setScaleFactor: () => {},
     isCpuFallback: () => true,
-    loadSource: () => {},
-    revision: () => 1,
+    loadSource: (text: string) => {
+      state.text = text;
+    },
+    source: () => state.text,
+    revision: () => state.revision,
     layoutPending: () => false,
     outline: () => [],
     scrollToAnchor: () => true,
@@ -93,7 +101,9 @@ function makeInstance() {
     handleFocusLost: () => {},
     registerFont: () => true,
     registerFontSlice: () => true,
-    setOnChange: () => {},
+    setOnChange: (cb: (revision: number) => void) => {
+      calls.onChangeCb = cb;
+    },
     setOnOutlineChange: () => {},
     setOnSelectionChange: () => {},
     setOnLinkClick: () => {},
@@ -122,7 +132,7 @@ function makeInstance() {
       calls.formatChangeCb = cb;
     },
   };
-  return { inst: inst as WasmMarkdown & WasmMarkdownEditing, calls };
+  return { inst: inst as WasmMarkdown & WasmMarkdownEditing, calls, state };
 }
 
 function mockModule(inst: WasmMarkdown): WasmModule {
@@ -136,7 +146,7 @@ function mockModule(inst: WasmMarkdown): WasmModule {
 async function editableInstance(
   opts: { onFormatChange?: (state: unknown) => void } = {},
 ) {
-  const { inst, calls } = makeInstance();
+  const { inst, calls, state } = makeInstance();
   const Rmark = createRmark(async () => mockModule(inst), { editing: true });
   const viewer = (await Rmark.init(document.getElementById('host')!, {
     editable: true,
@@ -144,7 +154,7 @@ async function editableInstance(
     progressive: 'off',
     ...opts,
   })) as unknown as RmarkEditor;
-  return { viewer, calls };
+  return { viewer, calls, state };
 }
 
 describe('editor transform methods', () => {
@@ -315,5 +325,31 @@ describe('onFormatChange', () => {
     // (editable never passed) must not touch it.
     expect(calls.formatChangeCb).toBeNull();
     expect(onFormatChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('source() freshness', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="host"></div>';
+  });
+
+  it('source() reflects kernel edits once the kernel fires onChange', async () => {
+    const { viewer, calls, state } = await editableInstance();
+    await viewer.loadSource('# hello');
+    expect(viewer.source()).toBe('# hello');
+
+    // A kernel edit (typing / executeTransform / undo — the mock plays
+    // the kernel's part): the wasm text changes and onChange fires from
+    // inside the export. source() must follow the wasm text, not stick
+    // to the load-time cache.
+    state.text = '# hello edited';
+    state.revision = 2;
+    calls.onChangeCb!(2);
+    await vi.waitFor(() => {
+      expect(viewer.source()).toBe('# hello edited');
+    });
+    // revision() was already live (reads the wasm handle directly).
+    expect(viewer.revision()).toBe(2);
+    viewer.destroy();
   });
 });

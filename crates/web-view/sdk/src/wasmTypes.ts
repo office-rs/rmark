@@ -59,6 +59,8 @@ export interface WasmMarkdown {
   selectAll(): void;
   selectedText(): string;
   selectedSource(): string | null;
+  /** The whole source text — the kernel's truth (re-read on onChange). */
+  source(): string;
   codepoints(): number[];
   imageUrls(): string[];
   provideImage(url: string, bytes: Uint8Array): boolean;

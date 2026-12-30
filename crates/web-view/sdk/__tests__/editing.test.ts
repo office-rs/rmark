@@ -93,6 +93,7 @@ function makeInstance() {
     selectAll: () => {},
     selectedText: () => 'selected',
     selectedSource: () => null,
+    source: () => '',
     codepoints: () => [],
     imageUrls: () => [],
     provideImage: () => false,

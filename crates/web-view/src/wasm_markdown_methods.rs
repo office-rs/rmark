@@ -202,6 +202,14 @@ impl WasmMarkdown {
         self.component.selected_source().map(str::to_string)
     }
 
+    /// The whole source text — the kernel's truth. Edits (typing,
+    /// transforms, undo) change it without an SDK load in sight, so the
+    /// SDK re-reads it when `onChange` fires.
+    #[wasm_bindgen(js_name = source)]
+    pub fn source(&self) -> String {
+        self.component.source().text().to_owned()
+    }
+
     /// Source-unique codepoints, ascending (font slice planning).
     #[wasm_bindgen(js_name = codepoints)]
     pub fn codepoints(&self) -> Vec<u32> {

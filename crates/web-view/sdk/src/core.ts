@@ -182,6 +182,13 @@ export function createRmark(
       //    onLayoutComplete macrotask — appendix C-7).
       raw.setOnChange(
         deferCb((revision: number) => {
+          // The kernel's text is the truth: edits (typing, transforms,
+          // undo) bump the revision with no SDK load in sight — refresh
+          // the mirror cache so source() never drifts from the wasm
+          // document. Raw read (no loop kick: the edit itself already
+          // kicked through the proxy), deferred so it never re-enters
+          // an export (appendix C-7).
+          inst.sourceText = inst.raw.source();
           o.onChange(revision);
         }),
       );

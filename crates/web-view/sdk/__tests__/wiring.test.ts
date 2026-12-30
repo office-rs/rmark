@@ -78,6 +78,7 @@ function makeInstance(cpu: boolean) {
     selectAll: () => {},
     selectedText: () => '',
     selectedSource: () => null,
+    source: () => '',
     codepoints: () => [],
     imageUrls: () => [],
     provideImage: () => false,
