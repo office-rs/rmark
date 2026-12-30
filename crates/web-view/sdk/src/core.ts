@@ -113,11 +113,14 @@ export function createRmark(
       }
       const inst = new RmarkImpl(container, canvas, raw, o, cpu, dpr);
       // ⑤b editable: the transparent input layer owns focus and IME
-      //    (appendix E-7); the canvas keeps pointer/wheel only.
+      //    (appendix E-7); the canvas keeps pointer/wheel only. The
+      //    KERNEL must hear about editing too — set_editable creates the
+      //    edit state (E-2); without it typing/IME/paste are refused.
       if (o.editable) {
         const layer = createImeLayer(document);
         container.appendChild(layer);
         const emw = raw as unknown as WasmMarkdownEditing;
+        emw.setEditable(true);
         inst.imeLayerEl = layer;
         inst.imeAdapter = createTransparentLayerAdapter(
           layer,
@@ -432,6 +435,18 @@ export function createRmark(
             }
             const ctrl = e.ctrlKey || e.metaKey;
             const lower = e.key.toLowerCase();
+            // Undo/redo are adapter-owned chords too (the kernel ignores
+            // modified char keys; the xilem/gpui lines own z/y the same
+            // way).
+            if (ctrl && (lower === 'z' || lower === 'y')) {
+              e.preventDefault();
+              if (lower === 'z' && !e.shiftKey) {
+                void this.undo();
+              } else {
+                void this.redo();
+              }
+              return;
+            }
             if (ctrl && (lower === 'c' || lower === 'x' || lower === 'v')) {
               e.preventDefault();
               if (lower === 'c') {
@@ -445,6 +460,23 @@ export function createRmark(
             }
             e.preventDefault();
             this.mw.handleKeyDown(e.key, e.shiftKey, ctrl, e.altKey, e.metaKey);
+          },
+          { signal },
+        );
+        // Focus events reach the kernel: the caret chrome and the blink
+        // loop are focus-gated (appendix E-4), and blur force-commits an
+        // active composition.
+        layer.addEventListener(
+          'focus',
+          () => {
+            this.mw.handleFocusGained();
+          },
+          { signal },
+        );
+        layer.addEventListener(
+          'blur',
+          () => {
+            this.mw.handleFocusLost();
           },
           { signal },
         );

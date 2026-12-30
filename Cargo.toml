@@ -107,7 +107,12 @@ rmark-theme = { path = "crates/theme" }
 rmark-highlight = { path = "crates/highlight" }
 rmark-layout = { path = "crates/layout" }
 rmark-renderer = { path = "crates/renderer" }
-rmark-component = { path = "crates/component" }
+# default-features = false: the editing feature must be OPT-IN per
+# consumer (spec §5.14) — with the component default flowing through,
+# every adapter's `--no-default-features` still compiled editing and the
+# /view guarantee was vacuous. The three adapters re-enable it through
+# their own `editing` feature.
+rmark-component = { path = "crates/component", default-features = false }
 rmark-export = { path = "crates/export" }
 rmark-xilem-view = { path = "crates/xilem-view" }
 rmark-xilem-app = { path = "crates/xilem-app" }

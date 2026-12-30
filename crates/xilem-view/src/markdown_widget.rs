@@ -105,7 +105,9 @@ macro_rules! flush_actions {
         }
         // Keep the IME candidate window glued to the caret while editing
         // and focused (appendix E-7); cleared otherwise. `caret_rect` is
-        // viewport (= widget-local) coordinates.
+        // viewport (= widget-local) coordinates. Gated: `caret_rect` only
+        // exists with the editing feature.
+        #[cfg(feature = "editing")]
         if $self.component.is_editable() && $self.widget_focused {
             match $self.component.caret_rect() {
                 Some(caret) => $ctx.set_ime_area(xilem::masonry::kurbo::Rect::new(
@@ -116,7 +118,9 @@ macro_rules! flush_actions {
                 )),
                 None => $ctx.clear_ime_area(),
             }
-        } else {
+        }
+        #[cfg(not(feature = "editing"))]
+        {
             $ctx.clear_ime_area();
         }
         if $self.component.needs_frame() != FrameNeed::None {
@@ -423,6 +427,7 @@ impl Widget for MarkdownWidget {
                                     flush_actions!(self, ctx);
                                     return;
                                 }
+                                #[cfg(feature = "editing")]
                                 "z" | "Z" if editable => {
                                     if key.modifiers.shift() {
                                         self.component.redo();
@@ -433,6 +438,7 @@ impl Widget for MarkdownWidget {
                                     flush_actions!(self, ctx);
                                     return;
                                 }
+                                #[cfg(feature = "editing")]
                                 "y" | "Y" if editable => {
                                     self.component.redo();
                                     ctx.set_handled();

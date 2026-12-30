@@ -691,6 +691,18 @@ pub(crate) fn paste(component: &mut MarkdownComponent, text: &str) {
     insert_with_kind(component, &normalized, GroupKind::Paste);
 }
 
+/// Mouse-driven selection changes must move the editing caret too (the
+/// head is the caret; a stale `EditState.caret` would type at the previous
+/// position). `anchor = None` collapses.
+pub(crate) fn sync_caret(component: &mut MarkdownComponent, anchor: Option<usize>, head: usize) {
+    let Some(state) = &mut component.editing else {
+        return;
+    };
+    let text = component.doc.text().to_owned();
+    state.caret = clamp_boundary(&text, head);
+    state.anchor = anchor.map(|a| clamp_boundary(&text, a));
+}
+
 pub(crate) fn focus_gained(component: &mut MarkdownComponent) {
     if let Some(state) = &mut component.editing {
         state.caret_visible = true;

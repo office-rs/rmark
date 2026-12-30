@@ -421,3 +421,68 @@ fn rejected_edits_leave_the_source_untouched() {
     assert!(!c.apply(rmark_component::TextEdit::insert(0, "x")));
     assert_eq!(c.source().text(), "中文");
 }
+
+#[test]
+fn click_moves_caret_and_typing_lands_there() {
+    let mut c = editor("hello world");
+    let rect = c.rect_of(6).expect("rect of 6");
+    let (x, y) = (rect.x0 + rect.width() / 2.0, rect.y0 + rect.height() / 2.0);
+    // plain click: the caret (and any subsequent typing) must move there
+    c.handle_event(&ViewEvent::MouseDown {
+        button: rmark_component::MouseButton::Left,
+        x,
+        y,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    c.handle_event(&ViewEvent::MouseUp {
+        button: rmark_component::MouseButton::Left,
+        x,
+        y,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(c.cursor(), 6, "a click moves the caret");
+    assert_eq!(c.selection(), None);
+    key_down(&mut c, Key::Char('X'), Modifiers::default());
+    assert_eq!(
+        c.source().text(),
+        "hello Xworld",
+        "typing lands at the click"
+    );
+
+    // drag-select: the caret rides the head (fresh doc: the earlier 'X'
+    // made it 12 chars)
+    c.reload("hello world");
+    let r0 = c.rect_of(0).expect("rect of 0");
+    let r11 = c.rect_of(11).expect("rect of 11");
+    c.handle_event(&ViewEvent::MouseDown {
+        button: rmark_component::MouseButton::Left,
+        x: r0.x0 + r0.width() / 2.0,
+        y: r0.y0 + 1.0,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    c.handle_event(&ViewEvent::MouseMove {
+        x: r11.x0 + r11.width() / 2.0,
+        y: r11.y0 + 1.0,
+    });
+    assert_eq!(c.selection(), Some(0..11));
+    assert_eq!(c.cursor(), 11, "the drag head is the caret");
+    key_down(&mut c, Key::Char('!'), Modifiers::default());
+    assert_eq!(c.source().text(), "!", "typing replaces the drag selection");
+    let mut t = RecordingTarget { scenes: 0 };
+    c.render(&mut t); // re-layout the replaced doc before the next probe
+
+    // double click: the cluster is selected, caret at its end (probe the
+    // only rendered char — offset 1 is the virtual trailing line)
+    let rw = c.rect_of(0).expect("rect of 0");
+    c.handle_event(&ViewEvent::MouseDown {
+        button: rmark_component::MouseButton::Left,
+        x: rw.x0 + rw.width() / 2.0,
+        y: rw.y0 + 1.0,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    assert_eq!(c.selection(), Some(0..1), "double click picks the cluster");
+    assert_eq!(c.cursor(), 1, "double-click caret at the cluster end");
+}

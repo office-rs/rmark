@@ -61,6 +61,11 @@ function makeInstance() {
     preedit: [] as string[],
     commit: [] as string[],
     caretRect: 0,
+    setEditableCalls: [] as boolean[],
+    undo: 0,
+    redo: 0,
+    focusGained: 0,
+    focusLost: 0,
   };
   const inst: WasmMarkdown & Partial<WasmMarkdownEditing> = {
     render_frame: () => -1,
@@ -93,9 +98,18 @@ function makeInstance() {
     provideImage: () => false,
     setTheme: () => {},
     setMode: () => {},
-    setEditable: () => true,
-    undo: () => true,
-    redo: () => true,
+    setEditable: (on: boolean) => {
+      calls.setEditableCalls.push(on);
+      return true;
+    },
+    undo: () => {
+      calls.undo += 1;
+      return true;
+    },
+    redo: () => {
+      calls.redo += 1;
+      return true;
+    },
     canUndo: () => true,
     canRedo: () => false,
     cursor: () => 3,
@@ -124,8 +138,12 @@ function makeInstance() {
     handlePaste: (text: string) => {
       calls.paste.push(text);
     },
-    handleFocusGained: () => {},
-    handleFocusLost: () => {},
+    handleFocusGained: () => {
+      calls.focusGained += 1;
+    },
+    handleFocusLost: () => {
+      calls.focusLost += 1;
+    },
     registerFont: () => true,
     registerFontSlice: () => true,
     setOnChange: () => {},
@@ -240,5 +258,41 @@ describe('editable SDK wiring', () => {
     await expect(
       Rmark.init(document.getElementById('host')!, { editable: true, fontSlices: null }),
     ).rejects.toThrow(/no editing/);
+  });
+});
+
+describe('editable SDK wiring — review fixes', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="host"></div>';
+    clipboard.writeText.mockReset().mockResolvedValue(undefined);
+    clipboard.readText.mockReset().mockResolvedValue('');
+  });
+
+  it('editable init turns kernel editing ON (setEditable(true) at init)', async () => {
+    const { viewer, calls } = await editableInstance();
+    expect(calls.setEditableCalls).toEqual([true]);
+    viewer.destroy();
+  });
+
+  it('layer focus/blur forward to wasm (the caret renders and blink runs)', async () => {
+    const { viewer, calls } = await editableInstance();
+    const layer = imeLayer();
+    layer.dispatchEvent(new Event('focus', { bubbles: true }));
+    expect(calls.focusGained).toBe(1);
+    layer.dispatchEvent(new Event('blur', { bubbles: true }));
+    expect(calls.focusLost).toBe(1);
+    viewer.destroy();
+  });
+
+  it('ctrl+z / ctrl+y reach undo/redo, never KeyDown', async () => {
+    const { viewer, calls } = await editableInstance();
+    const layer = imeLayer();
+    keydown(layer, { key: 'z', ctrlKey: true });
+    keydown(layer, { key: 'y', ctrlKey: true });
+    keydown(layer, { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(calls.undo).toBe(1);
+    expect(calls.redo).toBe(2);
+    expect(calls.keyDown, 'chords never reach handleKeyDown').toEqual([]);
+    viewer.destroy();
   });
 });

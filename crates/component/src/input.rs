@@ -87,9 +87,24 @@ impl MarkdownComponent {
                 if click_count >= 2 {
                     // Double click: the whole visible cluster.
                     if let Some(range) = self.visible_cluster_at(hit.source_offset) {
-                        self.set_selection(Some(range));
+                        self.set_selection(Some(range.clone()));
+                        // The caret rides the selection head while editing
+                        // (a stale EditState caret would type at the old
+                        // position).
+                        #[cfg(feature = "editing")]
+                        crate::editing::sync_caret(self, Some(range.start), range.end);
                     }
+                } else if modifiers.shift {
+                    // Shift+click extends from the anchor; keep the
+                    // existing selection as-is (Plan A face).
+                } else {
+                    // Plain click collapses onto the hit — the caret moves
+                    // with it.
+                    #[cfg(feature = "editing")]
+                    crate::editing::sync_caret(self, None, hit.source_offset);
                 }
+                #[cfg(feature = "editing")]
+                self.fire_caret_change();
             }
             None => {
                 self.drag_anchor = None;
@@ -142,6 +157,9 @@ impl MarkdownComponent {
                         let selection =
                             anchor.min(hit.source_offset)..anchor.max(hit.source_offset);
                         self.set_selection(Some(selection));
+                        // The drag head is the editing caret.
+                        #[cfg(feature = "editing")]
+                        crate::editing::sync_caret(self, Some(anchor), hit.source_offset);
                     }
                 }
             }
