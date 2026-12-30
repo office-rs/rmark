@@ -58,6 +58,127 @@ fn shift_mods() -> Modifiers {
     }
 }
 
+/// The offset after the last visible char laid on the same row as `at`
+/// (derived from the layout: the largest laid char start sharing `at`'s
+/// row, plus its byte length — independent of the code under test).
+fn row_end_of(c: &MarkdownComponent, at: usize) -> usize {
+    let y = c.rect_of(at).expect("laid caret row").y0;
+    let text = c.source().text();
+    let mut last = at;
+    for (i, _) in text.char_indices() {
+        if let Some(rect) = c.rect_of(i) {
+            if (rect.y0 - y).abs() < 1.0 {
+                last = i;
+            }
+        }
+    }
+    last + text[last..].chars().next().unwrap().len_utf8()
+}
+
+/// An editable component in `mode` with golden fonts, a narrow viewport
+/// (long CJK lines wrap), and one rendered frame.
+fn narrow_editor_in(text: &str, mode: Mode) -> MarkdownComponent {
+    let mut c = MarkdownComponent::new_native(MarkdownConfig {
+        viewport_width: 320.0,
+        ..MarkdownConfig::default()
+    });
+    let fonts = support::golden::golden_fonts();
+    c.register_font_data(fonts.0);
+    c.register_font_data(fonts.1);
+    c.set_mode(mode);
+    assert!(c.set_editable(true));
+    c.load_source(text);
+    let mut target = RecordingTarget { scenes: 0 };
+    c.render(&mut target);
+    c
+}
+
+#[test]
+fn end_reaches_last_visible_char_of_wrapped_source_row() {
+    // The task-10 acceptance finding: in a LivePreview source-form focus
+    // block, End on a wrapped CJK row stopped one visible char short — it
+    // landed on the row's last char START, because the boundary AFTER
+    // that char is the next row's first char start, whose rect maps to
+    // the next row and was filtered out of the caret row's boundaries.
+    let mut c = narrow_editor_in(
+        "> 这是一段很长的引用文字需要在窄视口里换行续到下一行显示完毕。\n> 可以多行。",
+        Mode::LivePreview,
+    );
+    // The quote is the focus block (caret 0): source lines.
+    assert!(matches!(
+        c.layout().blocks[0].content,
+        rmark_layout::BlockContent::SourceBlock(_)
+    ));
+    c.set_cursor(2); // the first row's first text char
+    let expected = row_end_of(&c, 2);
+    let line_end = c.source().text().find('\n').unwrap();
+    assert!(
+        expected < line_end,
+        "the first source row must wrap for this test (end {expected}, line end {line_end})"
+    );
+    key_down(&mut c, Key::End, Modifiers::default());
+    assert_eq!(
+        c.cursor(),
+        expected,
+        "End lands after the row's last visible char"
+    );
+    // Home from a mid-row caret takes the row's first visible offset —
+    // offset 2, because the `> ` prefix bytes are source syntax and stay
+    // outside every visible range (the task-6 boundary model), even
+    // though source form paints them. (From the End offset itself Home is
+    // a no-op: that offset paints as the NEXT row's start — the same
+    // convention `caret_rect` uses everywhere.)
+    c.set_cursor(5);
+    key_down(&mut c, Key::Home, Modifiers::default());
+    assert_eq!(c.cursor(), 2);
+}
+
+#[test]
+fn end_reaches_last_visible_char_of_wrapped_paragraph_source_row() {
+    // The plain-CJK-paragraph variant of the finding, still as the
+    // source-form focus block (LivePreview, caret 0).
+    let mut c = narrow_editor_in(
+        "这是一段很长的文字需要在窄视口里换行续到下一行显示完毕检查末尾。",
+        Mode::LivePreview,
+    );
+    c.set_cursor(0);
+    let expected = row_end_of(&c, 0);
+    assert!(
+        expected < c.source().text().len(),
+        "the row must wrap for this test (end {expected}, text len {})",
+        c.source().text().len()
+    );
+    key_down(&mut c, Key::End, Modifiers::default());
+    assert_eq!(
+        c.cursor(),
+        expected,
+        "End lands after the row's last visible char"
+    );
+}
+
+#[test]
+fn end_reaches_last_visible_char_of_wrapped_rendered_row() {
+    // Rendered mode shares the row-end computation: a wrapped rendered
+    // row must reach its own last visible char, not the line's.
+    let mut c = narrow_editor_in(
+        "这是一段很长的文字需要在窄视口里换行续到下一行显示完毕检查末尾。",
+        Mode::Rendered,
+    );
+    c.set_cursor(0);
+    let expected = row_end_of(&c, 0);
+    assert!(
+        expected < c.source().text().len(),
+        "the row must wrap for this test (end {expected}, text len {})",
+        c.source().text().len()
+    );
+    key_down(&mut c, Key::End, Modifiers::default());
+    assert_eq!(
+        c.cursor(),
+        expected,
+        "End lands after the row's last visible char"
+    );
+}
+
 #[test]
 fn caret_walks_visible_boundaries_only() {
     let mut c = rendered("**bold** x");

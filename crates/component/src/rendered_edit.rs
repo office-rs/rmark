@@ -251,26 +251,64 @@ fn backward_block_index(doc: &Document, pos: usize) -> Option<usize> {
 }
 
 /// Home/End in the rendered modes: the first/last VISIBLE offset of the
-/// caret's visual row. The row is the caret rect's y; a boundary whose
-/// rect sits on another row is excluded (wrapped paragraphs). Boundaries
-/// the layout gives no rect for (invisible bytes, a block's end byte)
-/// resolve through the nearest laid byte before them.
+/// caret's visual row. Home takes the first boundary whose rect sits on
+/// the caret's row; End takes the boundary right AFTER the caret row's
+/// last laid visible char (see `row_end_visible` — a plain y-filter drops
+/// that offset on wrapped rows, because its own rect maps to the next
+/// row). Boundaries the layout gives no rect for (invisible bytes, a
+/// block's end byte) resolve through the nearest laid byte before them.
 pub(crate) fn home_end_visible(component: &mut MarkdownComponent, end: bool, extend: bool) {
     let caret = component.cursor();
     let boundaries = component.doc.visible_boundaries_of_own_block(caret);
-    let edge = |b: &[usize]| {
-        if end {
-            b.last().copied()
-        } else {
-            b.first().copied()
-        }
+    let head = if end {
+        row_end_visible(component, &boundaries)
+            .or_else(|| {
+                visual_row_bounds(component, caret, &boundaries).and_then(|row| row.last().copied())
+            })
+            .or_else(|| boundaries.last().copied())
+    } else {
+        visual_row_bounds(component, caret, &boundaries)
+            .and_then(|row| row.first().copied())
+            .or_else(|| boundaries.first().copied())
     };
-    let head = visual_row_bounds(component, caret, &boundaries)
-        .and_then(|row| edge(&row))
-        .or_else(|| edge(&boundaries));
     if let Some(head) = head {
         move_head(component, extend, head);
     }
+}
+
+/// The offset after the caret row's last visible char: the largest
+/// boundary whose immediately preceding char is a LAID visible char on
+/// the caret's row. On a wrapped row that boundary is the NEXT row's
+/// first char start — its own rect maps to the next row (a char start's
+/// rect answers where the char is, not where a caret there renders), so
+/// the char-side test is what pins it to this row. `None` when the row
+/// has no laid visible char; the caller falls back to the boundary table.
+fn row_end_visible(component: &MarkdownComponent, boundaries: &[usize]) -> Option<usize> {
+    let rect = component.caret_rect()?;
+    let caret_y = rect.y0;
+    let half_row = rect.height() * 0.5 + 1.0;
+    let text = component.doc.text();
+    for b in boundaries.iter().rev() {
+        let mut prev = *b;
+        while prev > 0 {
+            prev -= 1;
+            if text.is_char_boundary(prev) {
+                break;
+            }
+        }
+        if prev == *b || !boundaries.contains(&prev) {
+            continue; // no visible char immediately before this boundary
+        }
+        // A DIRECT rect (no probe): `prev` must be a laid char start — a
+        // boundary that is only a range end (e.g. the byte before a
+        // terminator) would probe onto the wrong row.
+        if let Some(prev_rect) = component.rect_of(prev) {
+            if (prev_rect.y0 - caret_y).abs() <= half_row {
+                return Some(*b);
+            }
+        }
+    }
+    None
 }
 
 /// The caret row's visible boundaries (a y-row match against the caret
