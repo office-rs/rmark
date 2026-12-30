@@ -11,6 +11,8 @@ pub mod images;
 mod input;
 pub mod markdown_component;
 pub mod render_target;
+#[cfg(feature = "editing")]
+mod rendered_edit;
 pub mod selection;
 #[cfg(feature = "editing")]
 mod transform;

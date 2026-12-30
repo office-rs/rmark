@@ -502,6 +502,103 @@ impl Document {
             .map(|at| range.start + at)?;
         self.block_at(content)
     }
+
+    /// Every caret-stop offset inside the top-level block owning `offset`
+    /// (Plan E task 6): the starts, interior char boundaries and ends of
+    /// the block's visible ranges — a caret may rest after the last
+    /// visible character, so a range's end is a boundary too. Sorted and
+    /// deduplicated; a block without visible text yields its first
+    /// placeable offset (the span start). An offset no block contains — a
+    /// blank-line gap or the doc-end caret past a trailing terminator —
+    /// resolves to the following block, or the last one past the end.
+    pub fn visible_boundaries_in_block(&self, offset: usize) -> Vec<usize> {
+        let idx = self
+            .blocks
+            .partition_point(|block| block.span.start <= offset);
+        let block = self
+            .block_at(offset)
+            .or_else(|| self.blocks.get(idx))
+            .or_else(|| self.blocks.last());
+        block.map_or_else(Vec::new, |block| self.boundaries_of(block))
+    }
+
+    /// The visible caret stops of the block a BACKWARD-facing op (Left /
+    /// Backspace) treats as owning `offset`: the block containing it, else
+    /// the block ending there (a span end is a legal caret on the block's
+    /// last visible boundary), else — a gap caret on a blank line — the
+    /// last block starting at or before the offset. Empty without blocks.
+    pub fn visible_boundaries_of_own_block(&self, offset: usize) -> Vec<usize> {
+        let idx = self
+            .blocks
+            .partition_point(|block| block.span.start <= offset);
+        let block = self
+            .block_at(offset)
+            .or_else(|| self.blocks.iter().find(|block| block.span.end == offset))
+            .or_else(|| idx.checked_sub(1).and_then(|i| self.blocks.get(i)));
+        block.map_or_else(Vec::new, |block| self.boundaries_of(block))
+    }
+
+    /// The visible caret stops of one top-level block, recursion included.
+    fn boundaries_of(&self, block: &Node<Block>) -> Vec<usize> {
+        let mut out = Vec::new();
+        collect_visible_boundaries(&block.kind, self.text(), &mut out);
+        if out.is_empty() {
+            return vec![block.span.start];
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// Push the visible caret stops of one block, recursing into containers
+/// (list items, quotes, footnote definitions, table cells). A code block's
+/// body counts as visible — the rendered code is the body text.
+fn collect_visible_boundaries(block: &Block, text: &str, out: &mut Vec<usize>) {
+    match block {
+        Block::Paragraph(inlines) | Block::Heading { inlines, .. } => {
+            inline_boundaries(inlines, text, out);
+        }
+        Block::List { items, .. } | Block::BlockQuote(items) | Block::Item(items) => {
+            for item in items {
+                collect_visible_boundaries(&item.kind, text, out);
+            }
+        }
+        Block::FootnoteDef { blocks, .. } => {
+            for block in blocks {
+                collect_visible_boundaries(&block.kind, text, out);
+            }
+        }
+        Block::Table { head, body, .. } => {
+            for cell in head.iter().chain(body.iter().flatten()) {
+                inline_boundaries(&cell.kind.inlines, text, out);
+            }
+        }
+        Block::CodeBlock { body, .. } => char_boundaries(body.clone(), text, out),
+        _ => {}
+    }
+}
+
+/// The visible caret stops of one block's inline run set.
+fn inline_boundaries(inlines: &[Node<Inline>], text: &str, out: &mut Vec<usize>) {
+    let mut ranges = Vec::new();
+    crate::visible::visible_ranges(inlines, &mut ranges);
+    for range in ranges {
+        char_boundaries(range, text, out);
+    }
+}
+
+/// Start, interior char boundaries and end of one visible range.
+fn char_boundaries(range: Range<usize>, text: &str, out: &mut Vec<usize>) {
+    out.push(range.start);
+    let mut at = range.start;
+    for ch in text[range.clone()].chars() {
+        at += ch.len_utf8();
+        if at < range.end {
+            out.push(at);
+        }
+    }
+    out.push(range.end);
 }
 
 /// The innermost `Item` whose span contains the offset, with every `List`

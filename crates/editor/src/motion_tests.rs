@@ -58,3 +58,37 @@ fn word_range_at_picks_ascii_word_cjk_char_or_space_run() {
     assert_eq!(word_range_at(s, 8), 8..10); // another ASCII word
     assert_eq!(word_range_at("", 0), 0..0);
 }
+
+#[test]
+fn next_prev_visible_walk_boundaries() {
+    // "**bold** x": visible "bold" 2..6 and " x" 8..10 — every char
+    // boundary inside plus both range ends.
+    let b = [2usize, 3, 4, 5, 6, 8, 9, 10];
+    assert_eq!(next_visible(&b, 0), Some(2));
+    assert_eq!(next_visible(&b, 5), Some(6));
+    assert_eq!(next_visible(&b, 7), Some(8));
+    assert_eq!(next_visible(&b, 10), None, "the last boundary has no next");
+    assert_eq!(prev_visible(&b, 10), Some(9));
+    assert_eq!(prev_visible(&b, 6), Some(5));
+    assert_eq!(prev_visible(&b, 7), Some(6));
+    assert_eq!(prev_visible(&b, 2), None, "the first boundary has no prev");
+    // an empty boundary table steps nowhere
+    assert_eq!(next_visible(&[], 3), None);
+    assert_eq!(prev_visible(&[], 3), None);
+}
+
+#[test]
+fn nearest_visible_snaps_forward_then_back() {
+    let b = [2usize, 5, 9];
+    assert_eq!(nearest_visible(&b, 0, true), 2, "forward preferred");
+    assert_eq!(nearest_visible(&b, 3, true), 5);
+    assert_eq!(nearest_visible(&b, 3, false), 2);
+    assert_eq!(nearest_visible(&b, 10, true), 9, "nothing forward: back");
+    assert_eq!(nearest_visible(&b, 0, false), 2, "nothing back: forward");
+}
+
+#[test]
+fn nearest_visible_empty_returns_pos() {
+    assert_eq!(nearest_visible(&[], 7, true), 7);
+    assert_eq!(nearest_visible(&[], 7, false), 7);
+}

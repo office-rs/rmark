@@ -147,3 +147,26 @@ fn block_of_line_maps_lines_to_top_level_blocks() {
     // past the last line
     assert!(doc.block_of_line(4).is_none());
 }
+
+#[test]
+fn visible_boundaries_of_block_are_sorted_unique_endpoints() {
+    let doc = rmark_parser::parse_str("**bold** x", &ParseOptions::default());
+    // visible "bold" 2..6 and " x" 8..10: the starts, interior char
+    // boundaries and ENDS of both ranges (a caret may rest after the last
+    // visible character), sorted and deduplicated.
+    assert_eq!(
+        doc.visible_boundaries_in_block(3),
+        vec![2, 3, 4, 5, 6, 8, 9, 10]
+    );
+    // the doc-end caret resolves to the last block
+    assert_eq!(
+        doc.visible_boundaries_in_block(10),
+        vec![2, 3, 4, 5, 6, 8, 9, 10]
+    );
+    // a gap caret (the blank line) belongs to the following block
+    let doc = rmark_parser::parse_str("ab\n\ncd", &ParseOptions::default());
+    assert_eq!(doc.visible_boundaries_in_block(3), vec![4, 5, 6]);
+    // a block without visible text yields its first placeable offset
+    let doc = rmark_parser::parse_str("![alt](url)\n\ntext", &ParseOptions::default());
+    assert_eq!(doc.visible_boundaries_in_block(0), vec![0]);
+}

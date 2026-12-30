@@ -203,3 +203,33 @@ pub fn word_range_at(text: &str, pos: usize) -> Range<usize> {
 fn ch_len(text: &str, i: usize) -> usize {
     text[i..].chars().next().map_or(1, char::len_utf8)
 }
+
+/// The first visible boundary in `b` past `pos` (Plan E task 6: the
+/// rendered modes move the caret over a block's visible offsets — the
+/// sorted boundary table comes from
+/// `rmark_doc::Document::visible_boundaries_in_block`).
+pub fn next_visible(b: &[usize], pos: usize) -> Option<usize> {
+    b.get(b.partition_point(|&at| at <= pos)).copied()
+}
+
+/// The last visible boundary in `b` before `pos`.
+pub fn prev_visible(b: &[usize], pos: usize) -> Option<usize> {
+    let idx = b.partition_point(|&at| at < pos);
+    b.get(idx.checked_sub(1)?).copied()
+}
+
+/// The boundary a caret snaps to: the next one in the movement direction,
+/// else the nearest one behind; an empty table leaves `pos` alone. Used
+/// for input snapping (a caret on invisible bytes lands where the reader
+/// sees it) and for snapping word landings onto visible offsets.
+pub fn nearest_visible(b: &[usize], pos: usize, forward: bool) -> usize {
+    if b.is_empty() {
+        return pos;
+    }
+    if forward {
+        next_visible(b, pos).or_else(|| prev_visible(b, pos))
+    } else {
+        prev_visible(b, pos).or_else(|| next_visible(b, pos))
+    }
+    .unwrap_or(pos)
+}

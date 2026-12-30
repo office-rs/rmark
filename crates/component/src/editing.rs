@@ -7,10 +7,13 @@
 use crate::config::{Instant, Modifiers};
 use crate::event::Key;
 use crate::markdown_component::MarkdownComponent;
+use crate::rendered_edit::{
+    delete_visible, enter, focus_moved, home_end_visible, move_head, move_horizontally,
+    move_vertically, snap_caret_visible, tab, visible_motion,
+};
 use rmark_doc::{LineEnding, Source};
 use rmark_editor::{
-    apply_edit, line_end, line_start, next_char, next_word_start, prev_char, prev_word_start,
-    GroupKind, History, TextEdit,
+    apply_edit, line_end, line_start, next_char, prev_char, GroupKind, History, TextEdit,
 };
 
 /// Blink period and undo coalescing window (appendix E-4/E-6), in ms.
@@ -163,6 +166,7 @@ impl MarkdownComponent {
             return;
         }
         self.set_selection(None);
+        focus_moved(self);
         self.fire_caret_change();
     }
 
@@ -179,6 +183,7 @@ impl MarkdownComponent {
             None => return,
         };
         self.set_selection(Some(a.min(h)..a.max(h)));
+        focus_moved(self);
         self.fire_caret_change();
     }
 
@@ -423,10 +428,15 @@ impl MarkdownComponent {
     pub(crate) fn layout_opts(&self) -> rmark_layout::LayoutOptions {
         let mut opts = self.config.layout.clone();
         if self.config.mode == rmark_layout::Mode::LivePreview && self.editing.is_some() {
-            opts.focus = Some(self.selection().unwrap_or_else(|| {
+            let mut focus = self.selection().unwrap_or_else(|| {
                 let caret = self.cursor();
                 caret..caret
-            }));
+            });
+            // The doc-end caret (task-5 deferral): pin the block-picking
+            // focus start onto the last block when the caret sits past it
+            // over trailing bytes; the caret itself is untouched.
+            crate::rendered_edit::clamp_focus_start(&self.doc, &mut focus);
+            opts.focus = Some(focus);
         }
         opts
     }
@@ -459,10 +469,18 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
         .editing
         .as_ref()
         .is_some_and(|state| state.preedit.is_some());
+    // Rendered / LivePreview run the task-6 visible-offset semantics;
+    // Source keeps Plan D byte-for-byte (the plan's "Source unchanged"
+    // constraint binds over the brief's "all modes unified" Enter note:
+    // Source Enter still inserts ONE line ending).
+    let rendered = component.mode() != rmark_layout::Mode::Source;
     match key {
         Key::Char(_) if composing => true,
         Key::Backspace | Key::Delete if composing => true,
         Key::Char(ch) if !m.ctrl && !m.alt => {
+            // Input snapping: an invisible caret lands on the nearest
+            // visible offset before the edit computes its range.
+            snap_caret_visible(component);
             let caret = component.cursor();
             let (edit, kind) = match component.selection.clone() {
                 // Replacing a selection is its own undo group (E-6).
@@ -475,6 +493,10 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
         // Modified character keys are host shortcuts: never type.
         Key::Char(_) => true,
         Key::Enter => {
+            if rendered {
+                enter(component, m.shift);
+                return true;
+            }
             let ending = match component.source().dominant_line_ending() {
                 LineEnding::Crlf => "\r\n",
                 LineEnding::Lf => "\n",
@@ -483,6 +505,10 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
             true
         }
         Key::Backspace => {
+            if rendered {
+                delete_visible(component, false);
+                return true;
+            }
             let caret = component.cursor();
             let edit = match component.selection.clone() {
                 Some(sel) => TextEdit::delete(sel),
@@ -501,6 +527,10 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
             true
         }
         Key::Delete => {
+            if rendered {
+                delete_visible(component, true);
+                return true;
+            }
             let caret = component.cursor();
             let edit = match component.selection.clone() {
                 Some(sel) => TextEdit::delete(sel),
@@ -519,6 +549,10 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
             true
         }
         Key::Tab => {
+            if rendered {
+                tab(component, m.shift);
+                return true;
+            }
             let text = component.doc.text().to_owned();
             let indent = indent_style(&text, component.source(), component.cursor());
             insert_with_kind(component, &indent, GroupKind::Typing);
@@ -535,11 +569,19 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
             true
         }
         Key::Left => {
-            move_horizontally(component, m, false);
+            if rendered {
+                visible_motion(component, m, false);
+            } else {
+                move_horizontally(component, m, false);
+            }
             true
         }
         Key::Right => {
-            move_horizontally(component, m, true);
+            if rendered {
+                visible_motion(component, m, true);
+            } else {
+                move_horizontally(component, m, true);
+            }
             true
         }
         Key::Up => {
@@ -551,11 +593,19 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
             true
         }
         Key::Home => {
+            if rendered {
+                home_end_visible(component, false, m.shift);
+                return true;
+            }
             let text = component.doc.text().to_owned();
             move_head(component, m.shift, line_start(&text, component.cursor()));
             true
         }
         Key::End => {
+            if rendered {
+                home_end_visible(component, true, m.shift);
+                return true;
+            }
             let text = component.doc.text().to_owned();
             move_head(component, m.shift, line_end(&text, component.cursor()));
             true
@@ -567,7 +617,7 @@ pub(crate) fn edit_key_down(component: &mut MarkdownComponent, key: Key, m: Modi
 
 /// Insert (or selection-replace) `text` with the typing kind; a selection
 /// turns the edit into its own Replace group (E-6).
-fn insert_with_kind(component: &mut MarkdownComponent, text: &str, kind: GroupKind) {
+pub(crate) fn insert_with_kind(component: &mut MarkdownComponent, text: &str, kind: GroupKind) {
     let caret = component.cursor();
     let (edit, kind) = match component.selection.clone() {
         Some(sel) => (TextEdit::replace(sel, text.to_owned()), GroupKind::Replace),
@@ -578,7 +628,7 @@ fn insert_with_kind(component: &mut MarkdownComponent, text: &str, kind: GroupKi
 
 /// The current line's indent style: a tab anywhere in the line's leading
 /// whitespace means tabs, otherwise four spaces.
-fn indent_style(text: &str, source: &Source, caret: usize) -> String {
+pub(crate) fn indent_style(text: &str, source: &Source, caret: usize) -> String {
     let line = source.line_of(caret);
     let style = source
         .line_range(line)
@@ -590,79 +640,6 @@ fn indent_style(text: &str, source: &Source, caret: usize) -> String {
         })
         .map_or("    ", |_| "\t");
     style.to_owned()
-}
-
-/// Caret motion shared by the arrow keys: with Shift the anchor holds and
-/// the head moves; without it the selection collapses (onto its edge when
-/// one exists).
-fn move_head(component: &mut MarkdownComponent, shift: bool, head: usize) {
-    let text = component.doc.text().to_owned();
-    let head = clamp_boundary(&text, head);
-    let (anchor, caret) = match component.editing.as_mut() {
-        Some(state) => {
-            if shift {
-                let anchor = *state.anchor.get_or_insert(state.caret);
-                state.caret = head;
-                (Some(anchor), head)
-            } else {
-                state.caret = head;
-                state.anchor = None;
-                (None, head)
-            }
-        }
-        // The key dispatch only runs while editing.
-        None => return,
-    };
-    component.set_selection(anchor.map(|a| a.min(caret)..a.max(caret)));
-    component.fire_caret_change();
-}
-
-fn move_horizontally(component: &mut MarkdownComponent, m: Modifiers, forward: bool) {
-    let text = component.doc.text().to_owned();
-    let caret = component.cursor();
-    let selection = component.selection.clone();
-    let step = |pos: usize| {
-        if m.ctrl {
-            if forward {
-                next_word_start(&text, pos)
-            } else {
-                prev_word_start(&text, pos)
-            }
-        } else if forward {
-            next_char(&text, pos)
-        } else {
-            prev_char(&text, pos)
-        }
-    };
-    // Collapsing without Shift walks to the selection edge first.
-    let head = match (!m.shift, selection) {
-        (true, Some(sel)) => {
-            if forward {
-                sel.end
-            } else {
-                sel.start
-            }
-        }
-        _ => step(caret),
-    };
-    move_head(component, m.shift, head);
-}
-
-fn move_vertically(component: &mut MarkdownComponent, m: Modifiers, down: bool) {
-    // One visual line: probe the middle of the adjacent row (the row
-    // boundary itself hit-tests ambiguously).
-    let Some(rect) = component.caret_rect() else {
-        return;
-    };
-    let half_row = rect.height() * 0.5;
-    let y = if down {
-        rect.y1 + half_row
-    } else {
-        rect.y0 - half_row
-    };
-    if let Some(hit) = component.hit_test(rect.x0, y) {
-        move_head(component, m.shift, hit.source_offset);
-    }
 }
 
 // ----- IME / paste / focus (appendix E-7) -----
@@ -690,6 +667,9 @@ pub(crate) fn ime_commit(component: &mut MarkdownComponent, text: &str) {
     if component.editing.is_none() {
         return;
     }
+    if component.selection.is_none() {
+        snap_caret_visible(component);
+    }
     let edit = match component.selection.clone() {
         Some(sel) => TextEdit::replace(sel, text.to_owned()),
         None => TextEdit::insert(component.cursor(), text.to_owned()),
@@ -702,6 +682,9 @@ pub(crate) fn ime_commit(component: &mut MarkdownComponent, text: &str) {
 pub(crate) fn paste(component: &mut MarkdownComponent, text: &str) {
     if component.editing.is_none() {
         return;
+    }
+    if component.selection.is_none() {
+        snap_caret_visible(component);
     }
     let normalized = match component.source().dominant_line_ending() {
         LineEnding::Crlf => text.replace("\r\n", "\n").replace('\n', "\r\n"),
@@ -720,6 +703,7 @@ pub(crate) fn sync_caret(component: &mut MarkdownComponent, anchor: Option<usize
     let text = component.doc.text().to_owned();
     state.caret = clamp_boundary(&text, head);
     state.anchor = anchor.map(|a| clamp_boundary(&text, a));
+    focus_moved(component);
 }
 
 pub(crate) fn focus_gained(component: &mut MarkdownComponent) {
