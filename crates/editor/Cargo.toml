@@ -1,0 +1,10 @@
+[package]
+name = "rmark-editor"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "TextEdit, coalescing undo history, and cursor motion over source text (layer 5, std-only)."
+
+# Layer 5 editing kernel (spec §5.12, appendix E-1): operations on the
+# document's text, no text of its own and no dependencies.
+[dependencies]

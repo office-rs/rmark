@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/corpus",
     "crates/doc",
+    "crates/editor",
     "crates/parser",
     "crates/theme",
     "crates/highlight",
@@ -100,6 +101,7 @@ dpi = "0.1"
 # Workspace members (path deps; keys match package names).
 rmark-corpus = { path = "crates/corpus" }
 rmark-doc = { path = "crates/doc" }
+rmark-editor = { path = "crates/editor" }
 rmark-parser = { path = "crates/parser" }
 rmark-theme = { path = "crates/theme" }
 rmark-highlight = { path = "crates/highlight" }

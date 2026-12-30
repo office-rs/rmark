@@ -1,0 +1,60 @@
+//! Unit tests of `motion.rs`, kept out of the module file so the ratchet's
+//! in-file test limit never applies.
+
+use super::*;
+
+#[test]
+fn char_motion_is_char_not_byte() {
+    // 'a' = 0..1, '😀' = 1..5, '中' = 5..8
+    let s = "a😀中";
+    assert_eq!(next_char(s, 1), 5);
+    assert_eq!(prev_char(s, 5), 1);
+    // a non-boundary offset snaps to the boundary instead of stepping
+    assert_eq!(next_char(s, 3), 5);
+    assert_eq!(prev_char(s, 3), 1);
+    assert_eq!(next_char(s, 5), 8);
+    assert_eq!(prev_char(s, 1), 0);
+    // clamped at the ends
+    assert_eq!(next_char(s, 8), 8);
+    assert_eq!(prev_char(s, 0), 0);
+}
+
+#[test]
+fn word_motion_on_ascii_and_cjk() {
+    let s = "foo bar 中"; // foo 0..3, bar 4..7, 中 8..11
+    assert_eq!(next_word_start(s, 0), 4);
+    assert_eq!(next_word_start(s, 4), 8);
+    assert_eq!(next_word_start(s, 8), 11); // one CJK char per stop
+    assert_eq!(next_word_start(s, 3), 4); // standing on whitespace
+    assert_eq!(prev_word_start(s, 4), 0);
+    assert_eq!(prev_word_start(s, 8), 4);
+    assert_eq!(prev_word_start(s, 11), 8); // CJK: one char per stop
+    assert_eq!(prev_word_start(s, 3), 0);
+    assert_eq!(prev_word_start(s, 0), 0);
+    assert_eq!(next_word_start(s, 11), 11);
+}
+
+#[test]
+fn line_bounds_handle_lf_and_crlf() {
+    let s = "ab\r\ncd\n";
+    assert_eq!(line_end(s, 0), 2);
+    assert_eq!(line_start(s, 4), 4);
+    assert_eq!(line_end(s, 4), 6);
+    assert_eq!(line_start(s, 5), 4);
+    // sitting on a terminator itself
+    assert_eq!(line_end(s, 2), 2); // on the \r
+    assert_eq!(line_end(s, 3), 3); // on the \n
+    assert_eq!(line_start(s, 0), 0);
+    assert_eq!(line_start(s, 3), 0); // on the \n: still the first line
+    assert_eq!(line_end(s, 6), 6);
+}
+
+#[test]
+fn word_range_at_picks_ascii_word_cjk_char_or_space_run() {
+    let s = "ab 中  cd"; // ab 0..2, space 2..3, 中 3..6, spaces 6..8, cd 8..10
+    assert_eq!(word_range_at(s, 1), 0..2); // ASCII word
+    assert_eq!(word_range_at(s, 3), 3..6); // CJK single char
+    assert_eq!(word_range_at(s, 7), 6..8); // whitespace run
+    assert_eq!(word_range_at(s, 8), 8..10); // another ASCII word
+    assert_eq!(word_range_at("", 0), 0..0);
+}
