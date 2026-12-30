@@ -8,7 +8,7 @@ pub mod scene;
 pub mod types;
 
 pub use scene::build_scene;
-pub use types::{Chrome, ScrollbarState, Viewport};
+pub use types::{Chrome, PreeditChrome, ScrollbarState, Viewport};
 
 use rmark_highlight::StyleClass;
 use rmark_layout::RunStyle;
