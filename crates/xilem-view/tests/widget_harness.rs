@@ -12,6 +12,9 @@ use rmark_component::{FrameNeed, MarkdownConfig, Progressive};
 use rmark_layout::BlockContent;
 use rmark_xilem_view::{command_queue, MarkdownCommand, MarkdownWidget, MarkdownWidgetAction};
 use xilem::masonry::core::keyboard::{Key as MasonryKey, KeyState};
+// The named editing keys (Tab/Enter tests) exist on the editing face only.
+#[cfg(feature = "editing")]
+use xilem::masonry::core::keyboard::NamedKey;
 use xilem::masonry::core::{
     Handled, KeyboardEvent, Modifiers, PointerButton, PointerButtonEvent, PointerEvent, PointerId,
     PointerInfo, PointerScrollEvent, PointerState, PointerType, ScrollDelta, TextEvent, Widget,
@@ -638,5 +641,115 @@ fn ime_area_follows_caret_when_editable() {
         probe(&mut harness, |c| c.source().text().to_string()),
         "ab",
         "no insertion once editing is off"
+    );
+}
+
+// ----- structured transforms + modes (plan E task 8) -----
+
+/// An editable LivePreview harness with `text` loaded (the task-8 Step-1
+/// preface: SetEditable(true) + SetMode(LivePreview) before any key or
+/// command reaches the widget), actions drained.
+#[cfg(feature = "editing")]
+fn editable_live_harness(text: &str) -> TestHarness<MarkdownWidget> {
+    let mut harness = create_harness(MarkdownConfig::default());
+    load(&mut harness, text);
+    run_command(&mut harness, &MarkdownCommand::SetEditable(true));
+    run_command(
+        &mut harness,
+        &MarkdownCommand::SetMode(rmark_layout::Mode::LivePreview),
+    );
+    drain_actions(&mut harness);
+    harness
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn tab_in_list_item_indents_and_widget_keeps_focus() {
+    let mut harness = editable_live_harness("- a");
+    probe(&mut harness, |c| c.set_cursor(3)); // caret at end
+    drain_actions(&mut harness);
+
+    let handled = key_down(
+        &mut harness,
+        MasonryKey::Named(NamedKey::Tab),
+        Modifiers::empty(),
+    );
+    assert_eq!(handled, Handled::Yes, "the editable view consumes Tab");
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "  - a",
+        "Tab indents the list item one marker-width unit"
+    );
+
+    // Focus never left: the next keystroke still enters the same widget
+    // (masonry's focus traversal never ran on the consumed Tab).
+    keyboard_type(&mut harness, "b");
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "  - ab"
+    );
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn bold_command_wraps_and_emits_format_changed() {
+    let mut harness = editable_live_harness("hello");
+    probe(&mut harness, |c| c.select(0, 5));
+    drain_actions(&mut harness);
+
+    run_command(
+        &mut harness,
+        &MarkdownCommand::Transform(rmark_component::Transform::Bold),
+    );
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "**hello**"
+    );
+    let actions = drain_actions(&mut harness);
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, MarkdownWidgetAction::FormatChanged(f) if f.bold)),
+        "expected FormatChanged(bold: true), got {actions:?}"
+    );
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn enter_in_list_item_continues_in_live_preview() {
+    let mut harness = editable_live_harness("- a");
+    probe(&mut harness, |c| c.set_cursor(3)); // caret at end
+    drain_actions(&mut harness);
+
+    let handled = key_down(
+        &mut harness,
+        MasonryKey::Named(NamedKey::Enter),
+        Modifiers::empty(),
+    );
+    assert_eq!(handled, Handled::Yes);
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "- a\n- ",
+        "Enter continues the list with an inherited marker"
+    );
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn shift_enter_forwards_shift() {
+    let mut harness = editable_live_harness("ab");
+    probe(&mut harness, |c| c.set_cursor(1));
+    drain_actions(&mut harness);
+
+    let handled = key_down(
+        &mut harness,
+        MasonryKey::Named(NamedKey::Enter),
+        Modifiers::SHIFT,
+    );
+    assert_eq!(handled, Handled::Yes);
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "a\nb",
+        "shift reached the component (soft break: one eol)"
     );
 }

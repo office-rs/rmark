@@ -60,16 +60,24 @@ fn callbacks_queue_actions() {
         "expected OutlineChanged([level 1 \"T\"]), got {actions:?}"
     );
 
-    // A selection command echoes through the callback.
+    // A selection command echoes through the callback; the selection move
+    // also fires the format report (task 8), parked behind the same flush.
     queue
         .lock()
         .unwrap()
         .push(MarkdownCommand::component(|c| c.set_selection(Some(2..4))));
     drain(&queue, component);
     let actions = pending.lock().unwrap().drain(..).collect::<Vec<_>>();
-    assert_eq!(
-        actions,
-        vec![MarkdownWidgetAction::SelectionChanged(Some(2..4))]
+    assert!(
+        actions.contains(&MarkdownWidgetAction::SelectionChanged(Some(2..4))),
+        "expected SelectionChanged(Some(2..4)), got {actions:?}"
+    );
+    #[cfg(feature = "editing")]
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, MarkdownWidgetAction::FormatChanged(_))),
+        "a selection move reports the format state, got {actions:?}"
     );
 }
 

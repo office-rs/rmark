@@ -18,7 +18,7 @@ use rmark_component::{
     PointerCursor, RenderTarget, ViewEvent,
 };
 use xilem::masonry::accesskit::{Node, Role};
-use xilem::masonry::core::keyboard::{Key as MasonryKey, KeyState};
+use xilem::masonry::core::keyboard::{Key as MasonryKey, KeyState, NamedKey};
 use xilem::masonry::core::{
     AccessCtx, ChildrenIds, CursorIcon, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PointerEvent,
     PropertiesMut, PropertiesRef, QueryCtx, RegisterCtx, TextEvent, Update, UpdateCtx, Widget,
@@ -231,6 +231,18 @@ impl MarkdownWidget {
             MarkdownCommand::Undo | MarkdownCommand::Redo => {}
             MarkdownCommand::SetEditable(on) => {
                 this.widget.component.set_editable(*on);
+                flush_actions!(this.widget, this.ctx);
+            }
+            // Plan E task 8: the structured transform runs against the
+            // current selection / caret; the post-apply flush relays the
+            // Changed / CaretChanged / FormatChanged reports like any edit.
+            #[cfg(feature = "editing")]
+            MarkdownCommand::Transform(t) => {
+                this.widget.component.execute(t.clone());
+                flush_actions!(this.widget, this.ctx);
+            }
+            MarkdownCommand::SetMode(mode) => {
+                this.widget.component.set_mode(*mode);
                 flush_actions!(this.widget, this.ctx);
             }
         }
@@ -448,6 +460,25 @@ impl Widget for MarkdownWidget {
                                 _ => {}
                             }
                         }
+                    }
+                    // Tab (Plan E task 8): masonry walks focus on an
+                    // unhandled Tab — its event pass only traverses when
+                    // the widget left the keydown unhandled. While
+                    // editable the component owns Tab (indent / typing;
+                    // Shift+Tab rides the forwarded modifiers), so the
+                    // widget consumes the event and the traversal never
+                    // steals focus. Read-only leaves the event untouched
+                    // so masonry's default traversal keeps working.
+                    if matches!(&key.key, MasonryKey::Named(NamedKey::Tab)) {
+                        if self.component.is_editable() {
+                            self.component.handle_event(&ViewEvent::KeyDown {
+                                key: rmark_component::Key::Tab,
+                                modifiers: masonry_events::rmark_modifiers(&key.modifiers),
+                            });
+                            ctx.set_handled();
+                            flush_actions!(self, ctx);
+                        }
+                        return;
                     }
                     let events = masonry_events::key_down_events(
                         &key.key,

@@ -24,11 +24,11 @@ use std::marker::PhantomData;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use rmark_component::{ImageState, LinkTarget, MarkdownConfig, OutlineItem};
+use rmark_component::{ImageState, LinkTarget, MarkdownConfig, Mode, OutlineItem};
 use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use xilem::{Pod, ViewCtx};
 
-use crate::commands::{MarkdownCommandQueue, MarkdownWidgetAction};
+use crate::commands::{MarkdownCommand, MarkdownCommandQueue, MarkdownWidgetAction};
 use crate::markdown_widget::MarkdownWidget;
 
 /// A callback handler: receives the app state and the event payload.
@@ -41,6 +41,7 @@ pub struct MarkdownView<State> {
     queue: MarkdownCommandQueue,
     config: MarkdownConfig,
     image_base: Option<PathBuf>,
+    mode: Option<Mode>,
     on_change: Option<Handler<State, u64>>,
     on_outline_change: Option<Handler<State, Vec<OutlineItem>>>,
     on_selection_change: Option<Handler<State, Option<Range<usize>>>>,
@@ -48,6 +49,8 @@ pub struct MarkdownView<State> {
     on_image_state_change: Option<Handler<State, (String, ImageState)>>,
     on_layout_complete: Option<Handler<State, ()>>,
     on_caret_change: Option<Handler<State, Option<rmark_component::LayoutRect>>>,
+    #[cfg(feature = "editing")]
+    on_format_change: Option<Handler<State, rmark_component::FormatState>>,
     phantom: PhantomData<fn() -> State>,
 }
 
@@ -65,6 +68,7 @@ pub fn markdown_with_config<State: 'static>(
         queue,
         config,
         image_base: None,
+        mode: None,
         on_change: None,
         on_outline_change: None,
         on_selection_change: None,
@@ -72,6 +76,8 @@ pub fn markdown_with_config<State: 'static>(
         on_image_state_change: None,
         on_layout_complete: None,
         on_caret_change: None,
+        #[cfg(feature = "editing")]
+        on_format_change: None,
         phantom: PhantomData,
     }
 }
@@ -142,6 +148,26 @@ impl<State: 'static> MarkdownView<State> {
         self.image_base = Some(base);
         self
     }
+
+    /// Layout mode switch (Rendered / Source / LivePreview, spec §5.4).
+    /// Applied on the next rebuild when it differs from the previous
+    /// value — like [`Self::image_base`], it goes through the widget's
+    /// command face so the flush relays the relayout.
+    pub fn set_mode(mut self, mode: Mode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// The formatting under the caret / across the selection changed
+    /// (Plan E task 4); toolbar-style hosts toggle buttons off this.
+    #[cfg(feature = "editing")]
+    pub fn on_format_change(
+        mut self,
+        f: impl Fn(&mut State, rmark_component::FormatState) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_format_change = Some(Box::new(f));
+        self
+    }
 }
 
 impl<State: 'static> ViewMarker for MarkdownView<State> {}
@@ -174,6 +200,13 @@ impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
         if self.image_base != prev.image_base {
             if let Some(base) = &self.image_base {
                 MarkdownWidget::set_image_base(&mut element, base.clone());
+            }
+        }
+        // Mode switch rides the command face too (task 8): the flush in
+        // `with_component` relays the relayout, mirroring `image_base`.
+        if self.mode != prev.mode {
+            if let Some(mode) = self.mode {
+                MarkdownWidget::with_component(&mut element, &MarkdownCommand::SetMode(mode));
             }
         }
     }
@@ -236,6 +269,13 @@ impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
             MarkdownWidgetAction::CaretChanged(rect) => {
                 if let Some(f) = &self.on_caret_change {
                     f(app_state, rect);
+                    handled = true;
+                }
+            }
+            #[cfg(feature = "editing")]
+            MarkdownWidgetAction::FormatChanged(state) => {
+                if let Some(f) = &self.on_format_change {
+                    f(app_state, state);
                     handled = true;
                 }
             }
