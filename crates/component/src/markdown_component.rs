@@ -557,18 +557,23 @@ impl MarkdownComponent {
         FrameNeed::None
     }
 
+    /// The options for the next layout pass (editing off): the config's
+    /// own options — no focus rides along. The editing-on variant lives
+    /// in `editing.rs` (LivePreview focus wiring).
+    #[cfg(not(feature = "editing"))]
+    pub(crate) fn layout_opts(&self) -> rmark_layout::LayoutOptions {
+        self.config.layout.clone()
+    }
+
     pub(crate) fn update_layout(&mut self) {
         if !self.needs_layout && self.layout.pending {
             // Continue the tail: one budgeted step per frame.
             let was_pending = self.layout.pending;
             let width = self.config.viewport_width;
-            let still = self.engine.layout_step(
-                &mut self.layout,
-                &self.doc,
-                width,
-                &self.config.layout,
-                32,
-            );
+            let opts = self.layout_opts();
+            let still = self
+                .engine
+                .layout_step(&mut self.layout, &self.doc, width, &opts, 32);
             if was_pending && !still {
                 if let Some(cb) = &self.on_layout_complete {
                     cb();
@@ -585,7 +590,7 @@ impl MarkdownComponent {
                 let theme = self.config.theme.clone();
                 let width = self.config.viewport_width;
                 let mode = self.config.mode;
-                let opts = self.config.layout;
+                let opts = self.layout_opts();
                 let images = self.engine.image_sizes().clone();
                 self.layout = layout_blocks_full(
                     self.engine.fonts(),
@@ -603,7 +608,7 @@ impl MarkdownComponent {
                     &self.doc,
                     self.config.viewport_width,
                     self.config.mode,
-                    &self.config.layout,
+                    &self.layout_opts(),
                     visible,
                 );
             }

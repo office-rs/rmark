@@ -171,6 +171,7 @@ mod tag {
     pub const HTML: u8 = 9;
     pub const HIDDEN: u8 = 10;
     pub const PENDING: u8 = 11;
+    pub const SOURCE_BLOCK: u8 = 12;
 }
 
 /// The digest of a laid document: mode tag, document geometry, then every
@@ -180,6 +181,7 @@ pub fn layout_digest(layout: &DocumentLayout) -> u64 {
     d.u8(match layout.mode {
         crate::types::Mode::Rendered => 0,
         crate::types::Mode::Source => 1,
+        crate::types::Mode::LivePreview => 2,
     });
     d.f32(layout.width);
     d.f32(layout.content_x);
@@ -287,6 +289,13 @@ fn write_content(d: &mut Digest, content: &BlockContent) {
                 Some(marker) => write_line(d, marker),
             }
             write_text(d, marker_flat);
+            d.usize(children.len());
+            for child in children {
+                write_block(d, child);
+            }
+        }
+        BlockContent::SourceBlock(children) => {
+            d.u8(tag::SOURCE_BLOCK);
             d.usize(children.len());
             for child in children {
                 write_block(d, child);

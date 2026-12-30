@@ -94,6 +94,26 @@ fn draw_block(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, block: &LaidBlock, in_quot
                 draw_block(p, ctx, child, true);
             }
         }
+        BlockContent::SourceBlock(children) => {
+            // The focus block's source lines share the block's document x
+            // but carry a local y (top = 0); shift the draw context's
+            // scroll origin by the block's top edge so they paint at the
+            // block's document position, through the SAME plain-line path
+            // source-mode blocks draw with.
+            let local = crate::Viewport {
+                scroll_y: ctx.viewport.scroll_y - block.rect.y0,
+                ..*ctx.viewport
+            };
+            let local_ctx = DrawCtx {
+                theme: ctx.theme,
+                viewport: &local,
+                chrome: ctx.chrome,
+                images: ctx.images,
+            };
+            for child in children {
+                draw_block(p, &local_ctx, child, false);
+            }
+        }
         BlockContent::Table(table) => draw_table(p, ctx, table),
         BlockContent::Rule { line } => {
             p.fill_rect(ctx.rect(*line), ctx.color(|t| t.colors.hr));

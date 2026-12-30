@@ -414,6 +414,22 @@ impl MarkdownComponent {
         });
         (caret, preedit_chrome)
     }
+
+    /// The options for the next layout pass: LivePreview carries the
+    /// editing focus (the selection, else the caret) so the focused block
+    /// lays as source lines; every other mode passes the config options
+    /// untouched (focus is ignored there by contract). The editing-off
+    /// variant lives in `markdown_component.rs`.
+    pub(crate) fn layout_opts(&self) -> rmark_layout::LayoutOptions {
+        let mut opts = self.config.layout.clone();
+        if self.config.mode == rmark_layout::Mode::LivePreview && self.editing.is_some() {
+            opts.focus = Some(self.selection().unwrap_or_else(|| {
+                let caret = self.cursor();
+                caret..caret
+            }));
+        }
+        opts
+    }
 }
 
 /// An edit / caret landing makes the caret visible and restarts the blink.

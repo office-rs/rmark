@@ -1,7 +1,11 @@
 //! The golden digest suite (spec §6.1): every fixture lays out cold on a
-//! fresh golden engine in both modes, and the digest must match the
-//! committed baseline byte-for-byte. A digest change is a deliberate
-//! layout change — re-baseline in its own commit, never under CI.
+//! fresh golden engine in all three modes (Rendered, Source, and
+//! LivePreview with the focus on the first block), and the digest must
+//! match the committed baseline byte-for-byte. A digest change is a
+//! deliberate layout change — re-baseline in its own commit, never under
+//! CI. A re-baseline may only ADD the `live-preview` line: moved
+//! `rendered` / `source` digests are a mode-parity break and the update
+//! refuses them.
 
 #[path = "golden/support/mod.rs"]
 mod golden_support;
@@ -18,7 +22,9 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 /// A panicked holder poisons the lock; the env state is still well-defined
 /// (set/remove are atomic per call), so take the guard instead of failing.
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-    ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn golden_dir() -> PathBuf {
@@ -72,6 +78,31 @@ fn digest_for(text: &str, mode: Mode) -> u64 {
     layout_digest(&layout)
 }
 
+/// The LivePreview digest: the focus rests on the first block's start
+/// (caret 0..0), so block 0 lays as source lines and everything else
+/// rendered — the editor's steady state at document top.
+fn digest_live_preview(text: &str) -> u64 {
+    let mut engine = cold_engine();
+    let doc = parse_str(text, &ParseOptions::default());
+    let opts = LayoutOptions {
+        focus: Some(0..0),
+        ..LayoutOptions::default()
+    };
+    let layout = engine.layout(&doc, 800.0, Mode::LivePreview, &opts);
+    layout_digest(&layout)
+}
+
+/// A baseline's `rendered` / `source` lines, for the add-only re-baseline
+/// rule (a re-baseline may add the `live-preview` line, never move the
+/// two established ones).
+fn established_lines(baseline: &str) -> Option<(&str, &str)> {
+    let mut lines = baseline.lines();
+    let rendered = lines.next()?;
+    let source = lines.next()?;
+    rendered.strip_prefix("rendered ")?;
+    Some((rendered, source))
+}
+
 #[test]
 fn golden_matches_baseline() {
     let _env = env_lock();
@@ -80,12 +111,34 @@ fn golden_matches_baseline() {
     for (name, text) in fixtures() {
         let rendered = digest_for(&text, Mode::Rendered);
         let source = digest_for(&text, Mode::Source);
+        let live = digest_live_preview(&text);
         let path = baseline_path(&name);
         let expected = std::fs::read_to_string(&path).ok();
-        let actual = format!("rendered {rendered:016x}\nsource {source:016x}\n");
+        let actual =
+            format!("rendered {rendered:016x}\nsource {source:016x}\nlive-preview {live:016x}\n");
         match expected {
             Some(expected) if expected == actual => {}
             _ if update_permitted() => {
+                // Add-only: if the two established lines moved, this is a
+                // mode-parity break — refuse the rewrite and fail loudly.
+                if let Some(expected) = &expected {
+                    let Some((old_rendered, old_source)) = established_lines(expected) else {
+                        failures.push(format!("{name}: unreadable baseline"));
+                        continue;
+                    };
+                    let Some((new_rendered, new_source)) = established_lines(&actual) else {
+                        failures.push(format!("{name}: unreadable actual digests"));
+                        continue;
+                    };
+                    if old_rendered != new_rendered || old_source != new_source {
+                        failures.push(format!(
+                            "{name}: rendered/source digests moved — a mode-parity \
+                             break; re-baselining refused\n  expected:\n  {old_rendered}\n  \
+                             {old_source}\n  actual:\n  {new_rendered}\n  {new_source}"
+                        ));
+                        continue;
+                    }
+                }
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(&path, &actual).unwrap();
                 rewritten += 1;
@@ -103,7 +156,11 @@ fn golden_matches_baseline() {
     if rewritten > 0 {
         println!("{rewritten} baseline(s) rewritten");
     }
-    assert!(failures.is_empty(), "golden mismatches:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "golden mismatches:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]

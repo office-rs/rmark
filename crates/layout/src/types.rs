@@ -109,17 +109,26 @@ pub struct LinePlan {
     pub hard_break: bool,
 }
 
-/// Layout mode: rendered markdown, or the raw source one-line-per-block.
+/// Layout mode: rendered markdown, the raw source one-line-per-block, or
+/// LivePreview — the editor's hybrid where the focus block lays as source
+/// lines while everything else stays rendered (spec §5.4: mode is a
+/// layout policy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Rendered,
     Source,
+    LivePreview,
 }
 
 /// Layout policy switches (spec §5.9: frontmatter and html blocks are
-/// hidden unless shown).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// hidden unless shown). `focus` is the editing focus — the caret
+/// `x..x` or the selection — and only [`Mode::LivePreview`] reads it:
+/// the block holding `focus.start` lays as source lines, every other
+/// block lays rendered. Not `Copy` (`Range` isn't): clone it — the
+/// per-pass construction stays cheap.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LayoutOptions {
     pub show_frontmatter: bool,
     pub show_html_blocks: bool,
+    pub focus: Option<std::ops::Range<usize>>,
 }

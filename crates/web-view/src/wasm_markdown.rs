@@ -165,6 +165,8 @@ impl WasmMarkdown {
         let layout = LayoutOptions {
             show_frontmatter,
             show_html_blocks,
+            // The web line has no editing focus yet (Task 7 owns it).
+            focus: None,
         };
         let config = MarkdownConfig {
             viewport_width: width,

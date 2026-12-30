@@ -6,10 +6,12 @@ use rmark_doc::{Document, Inline, Node};
 use rmark_layout::Mode;
 use std::ops::Range;
 
-/// The copied text of a selection in the given mode.
+/// The copied text of a selection in the given mode. LivePreview copies
+/// raw source like Source mode: the selection usually sits in the focus
+/// block, which displays its source lines (Task 7 may revisit).
 pub fn selected_text(doc: &Document, selection: &Range<usize>, mode: Mode) -> String {
     match mode {
-        Mode::Source => doc.text()[selection.clone()].to_string(),
+        Mode::Source | Mode::LivePreview => doc.text()[selection.clone()].to_string(),
         Mode::Rendered => rendered_text(doc, selection),
     }
 }
@@ -71,9 +73,7 @@ fn inlines_text(inlines: &[Node<Inline>], selection: &Range<usize>, doc: &Docume
                 out.push_str(&inlines_text(children, selection, doc));
             }
             Inline::Image { alt, .. } => out.push_str(&inlines_text(alt, selection, doc)),
-            Inline::TaskListMarker(_)
-            | Inline::FootnoteRef { .. }
-            | Inline::HtmlInline { .. } => {}
+            Inline::TaskListMarker(_) | Inline::FootnoteRef { .. } | Inline::HtmlInline { .. } => {}
         }
     }
     out

@@ -2,6 +2,14 @@
 //! leave the tail `Pending`, and extend it in budgeted steps. Already-laid
 //! prefixes never move (same width ⇒ same y accumulation), so a stepped
 //! layout converges to exactly the full one.
+//!
+//! Both entry points thread `mode` + `opts` into the same `layout_blocks`
+//! the full path uses, so `Mode::LivePreview`'s focus block (a
+//! `BlockContent::SourceBlock`) is honored here too — including a focus
+//! beyond the first prefix, which becomes the focus block only when its
+//! slice is laid. There is no block cache yet; if one lands, its key must
+//! include whether the block is the focus block (`is_focus`), so a block
+//! re-lays when focus enters or leaves it.
 
 use crate::block::{BlockContent, LaidBlock};
 use crate::document::DocumentLayout;
@@ -96,8 +104,7 @@ impl crate::LayoutEngine {
         fill_pending(&mut all, pending, avg, width);
         let laid = all.len() - pending;
         let total_height = if pending > 0 {
-            all.get(laid.saturating_sub(1)).map_or(avg, |b| b.rect.y1)
-                + pending as f32 * avg
+            all.get(laid.saturating_sub(1)).map_or(avg, |b| b.rect.y1) + pending as f32 * avg
         } else {
             all.last().map_or(padding * 2.0, |b| b.rect.y1 + padding)
         };

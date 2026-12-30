@@ -116,6 +116,26 @@ pub(crate) fn layout_blocks(
     out
 }
 
+/// Whether `node` is the LivePreview focus block: the block holding the
+/// focus range's start lays as source lines while the rest stays rendered.
+/// A caret resting exactly at the end of the document belongs to the last
+/// block (a caret one past a span is otherwise in a gap), so a block whose
+/// span ends at text end counts as containing it too. A caret in a GAP —
+/// a blank line between blocks, or trailing blank lines — is contained by
+/// no block: the document then lays fully rendered, which is the
+/// defensible reading of "nothing has focus".
+fn is_focus_block(
+    node: &rmark_doc::Node<Block>,
+    mode: Mode,
+    opts: &LayoutOptions,
+    text_len: usize,
+) -> bool {
+    mode == Mode::LivePreview
+        && opts.focus.as_ref().is_some_and(|f| {
+            node.span.contains(&f.start) || (f.start == node.span.end && f.start == text_len)
+        })
+}
+
 /// Lay one block. A free function so the list/quote/footnote recursion
 /// can close over it without borrowing the engine.
 #[allow(clippy::too_many_arguments)]
@@ -137,6 +157,19 @@ fn layout_block(
         rect,
         content,
     };
+    // LivePreview focus: this block lays as its source lines (source-mode
+    // style, local y), stacked within the SAME rhythm gap the rendered
+    // layout gave it — the vertical rhythm (gap before/after) stays the
+    // rendered one, only the content switches.
+    if is_focus_block(node, mode, opts, doc.text().len()) {
+        let lines =
+            crate::source_mode::layout_source_lines(doc, stack, theme, node.span.clone(), x, width);
+        let bottom = lines.last().map_or(y, |line| y + line.rect.y1);
+        return finish(
+            Rect::new(x, y, x + width, bottom),
+            BlockContent::SourceBlock(lines),
+        );
+    }
     match &node.kind {
         Block::Paragraph(inlines) => {
             // A paragraph that is exactly one image becomes an image block.

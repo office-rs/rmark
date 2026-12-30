@@ -69,7 +69,10 @@ pub struct ImageLayout {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlockContent {
     Paragraph(TextBlock),
-    Heading { level: u8, text: TextBlock },
+    Heading {
+        level: u8,
+        text: TextBlock,
+    },
     Code(CodeBlockLayout),
     List(ListLayout),
     Quote {
@@ -77,7 +80,9 @@ pub enum BlockContent {
         children: Vec<LaidBlock>,
     },
     Table(TableLayout),
-    Rule { line: Rect },
+    Rule {
+        line: Rect,
+    },
     Image(ImageLayout),
     Footnote {
         number: usize,
@@ -88,6 +93,11 @@ pub enum BlockContent {
         marker_flat: crate::inline::FlatText,
     },
     Html(CodeBlockLayout),
+    /// The LivePreview focus block: its source lines, one `LaidBlock`
+    /// each in source-mode style. Lines share the block's document x0
+    /// and carry a LOCAL y (top = 0); the parent block's rect carries
+    /// the document offset (see `source_mode::layout_source_lines`).
+    SourceBlock(Vec<LaidBlock>),
     /// Not laid out (unknown kind, or hidden by LayoutOptions).
     Hidden,
     /// Not yet laid out (progressive layout tail).
@@ -110,17 +120,20 @@ impl HitTest for LaidBlock {
         match &self.content {
             BlockContent::Paragraph(text) | BlockContent::Heading { text, .. } => text.hit(x, y),
             BlockContent::Code(code) | BlockContent::Html(code) => code.hit(x, y),
-            BlockContent::List(list) => {
-                list.items
-                    .iter()
-                    .find_map(|item| item.hit(x, y))
-            }
+            BlockContent::List(list) => list.items.iter().find_map(|item| item.hit(x, y)),
             BlockContent::Quote { children, .. } | BlockContent::Footnote { children, .. } => {
                 children.iter().find_map(|child| child.hit(x, y))
             }
+            BlockContent::SourceBlock(children) => {
+                // The lines are local to the block's top edge.
+                let local_y = y - self.rect.y0;
+                children.iter().find_map(|child| child.hit(x, local_y))
+            }
             BlockContent::Table(table) => table.hit(x, y),
-            BlockContent::Image(_) | BlockContent::Rule { .. }
-            | BlockContent::Hidden | BlockContent::Pending => None,
+            BlockContent::Image(_)
+            | BlockContent::Rule { .. }
+            | BlockContent::Hidden
+            | BlockContent::Pending => None,
         }
     }
 
@@ -134,9 +147,20 @@ impl HitTest for LaidBlock {
             BlockContent::Quote { children, .. } | BlockContent::Footnote { children, .. } => {
                 children.iter().find_map(|child| child.rect_of(source))
             }
+            BlockContent::SourceBlock(children) => {
+                // Local child rects shift back into document coordinates.
+                let top = self.rect.y0;
+                children.iter().find_map(|child| {
+                    child
+                        .rect_of(source)
+                        .map(|rect| Rect::new(rect.x0, rect.y0 + top, rect.x1, rect.y1 + top))
+                })
+            }
             BlockContent::Table(table) => table.rect_of(source),
-            BlockContent::Image(_) | BlockContent::Rule { .. }
-            | BlockContent::Hidden | BlockContent::Pending => None,
+            BlockContent::Image(_)
+            | BlockContent::Rule { .. }
+            | BlockContent::Hidden
+            | BlockContent::Pending => None,
         }
     }
 
@@ -157,12 +181,19 @@ impl HitTest for LaidBlock {
                     .flat_map(|child| child.line_rects(range))
                     .collect()
             }
+            BlockContent::SourceBlock(children) => {
+                let top = self.rect.y0;
+                children
+                    .iter()
+                    .flat_map(|child| child.line_rects(range))
+                    .map(|rect| Rect::new(rect.x0, rect.y0 + top, rect.x1, rect.y1 + top))
+                    .collect()
+            }
             BlockContent::Table(table) => table.line_rects(range),
-            BlockContent::Image(_) | BlockContent::Rule { .. }
-            | BlockContent::Hidden | BlockContent::Pending => Vec::new(),
+            BlockContent::Image(_)
+            | BlockContent::Rule { .. }
+            | BlockContent::Hidden
+            | BlockContent::Pending => Vec::new(),
         }
     }
 }
-
-
-
