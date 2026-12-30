@@ -6,5 +6,8 @@ publish = false
 description = "TextEdit, coalescing undo history, and cursor motion over source text (layer 5, std-only)."
 
 # Layer 5 editing kernel (spec §5.12, appendix E-1): operations on the
-# document's text, no text of its own and no dependencies.
+# document's text, no text of its own. The doc edge (Plan E structured
+# transforms) is the legal upward layer 5 → 1 direction: transform code
+# queries the derived tree through it.
 [dependencies]
+rmark-doc.workspace = true

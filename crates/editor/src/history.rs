@@ -18,6 +18,11 @@ pub enum GroupKind {
     Replace,
     Paste,
     ImeCommit,
+    /// A structured transform (Plan E: toggle heading, cycle list marker,
+    /// …). Transform groups are always whole-group records
+    /// (`record_group`) and never merge with anything — one command, one
+    /// undo unit.
+    Transform,
     Other,
 }
 
@@ -74,9 +79,13 @@ fn joins(open: &OpenGroup, inverse: &TextEdit, kind: GroupKind, now_ms: u64) -> 
             let del_end = del_start + inverse.text.len();
             del_end == open.caret_after || del_start == open.caret_after
         }
-        // Selection replace, paste, IME commit and everything else always
-        // open a fresh group (appendix E-6).
-        GroupKind::Replace | GroupKind::Paste | GroupKind::ImeCommit | GroupKind::Other => false,
+        // Selection replace, paste, IME commit, transforms and everything
+        // else always open a fresh group (appendix E-6).
+        GroupKind::Replace
+        | GroupKind::Paste
+        | GroupKind::ImeCommit
+        | GroupKind::Transform
+        | GroupKind::Other => false,
     }
 }
 
@@ -116,6 +125,29 @@ impl History {
             });
         }
         merged
+    }
+
+    /// Record a whole edit batch as one closed undo unit (Plan E task 1):
+    /// the `inverses` list is the group's undo list as a whole, applied
+    /// left to right. Never merges with the open group — even the same
+    /// kind — and never leaves an open group behind; any record drops the
+    /// redo stack. `kind`, `caret_after` and `now_ms` keep the `record`
+    /// signature shape (a transform carries where its caret ended); they
+    /// carry no merge semantics here.
+    pub fn record_group(
+        &mut self,
+        inverses: Vec<TextEdit>,
+        kind: GroupKind,
+        caret_after: usize,
+        now_ms: u64,
+    ) {
+        let _ = (kind, caret_after, now_ms);
+        self.redo.clear();
+        self.close_open();
+        self.undo.push(Group {
+            inverse: inverses,
+            redo: Vec::new(),
+        });
     }
 
     /// Close the open group into the undo stack and pop the top group.

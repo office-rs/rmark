@@ -7,3 +7,8 @@ description = "Source of truth, derived block/inline tree, and coordinate system
 
 [dependencies]
 serde.workspace = true
+
+# Tests parse real documents through the public pipeline; a dev edge may
+# point anywhere (xtask layers reports it as dev-only, never fails it).
+[dev-dependencies]
+rmark-parser.workspace = true

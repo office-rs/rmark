@@ -156,6 +156,28 @@ fn undo_redo_roundtrip_restores_bytes() {
 }
 
 #[test]
+fn record_group_is_one_undo_unit_and_never_merges() {
+    let mut h = History::new();
+    // Two whole-group records inside the merge window: each is its own undo
+    // unit — record_group never merges, not even with the same kind.
+    h.record_group(
+        vec![TextEdit::replace(0..1, "X")],
+        GroupKind::Transform,
+        1,
+        0,
+    );
+    h.record_group(vec![TextEdit::insert(5, "!")], GroupKind::Transform, 6, 100);
+    // A typing record right after must not join the transform group either.
+    h.record(TextEdit::delete(6..7), GroupKind::Typing, 7, 150);
+    // LIFO undo: exactly one unit per undo — the typing record, then each
+    // whole transform group.
+    assert_eq!(h.undo().unwrap(), vec![TextEdit::delete(6..7)]);
+    assert_eq!(h.undo().unwrap(), vec![TextEdit::insert(5, "!")]);
+    assert_eq!(h.undo().unwrap(), vec![TextEdit::replace(0..1, "X")]);
+    assert!(h.undo().is_none());
+}
+
+#[test]
 fn new_edit_after_undo_drops_redo() {
     let mut h = History::new();
     h.record(TextEdit::delete(0..1), GroupKind::Typing, 1, 0);

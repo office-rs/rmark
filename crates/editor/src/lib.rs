@@ -11,7 +11,7 @@ pub use history::{Group, GroupKind, History};
 pub use motion::{
     line_end, line_start, next_char, next_word_start, prev_char, prev_word_start, word_range_at,
 };
-pub use text_edit::{apply_edit, EditError, TextEdit};
+pub use text_edit::{apply_edit, apply_edits, EditError, TextEdit};
 
 #[cfg(test)]
 #[path = "text_edit_tests.rs"]

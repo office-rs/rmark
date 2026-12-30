@@ -6557,12 +6557,16 @@ version = "0.1.0"
 name = "rmark-doc"
 version = "0.1.0"
 dependencies = [
+ "rmark-parser",
  "serde",
 ]
 
 [[package]]
 name = "rmark-editor"
 version = "0.1.0"
+dependencies = [
+ "rmark-doc",
+]
 
 [[package]]
 name = "rmark-export"
