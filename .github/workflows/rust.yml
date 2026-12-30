@@ -25,7 +25,7 @@ jobs:
     # Linux runner 需要这两个头文件；rust-toolchain.toml 只钉 channel，
     # runner 自动装的工具链是最小配置，clippy 组件要显式补（幂等）。
     - name: Build
-      run: cargo build --workspace --exclude rmark-web-view --exclude rmark-wasm-digest --verbose
+      run: cargo build --workspace --exclude rmark-web-view --exclude rmark-wasm-digest --exclude rmark-gpui-view --exclude rmark-gpui-app --verbose
     # 家族规则（spec §7）：分层表 + 文件规模/clippy 棘轮。棘轮基线在
     # Windows 本机记录，本步同时是 clippy 计数在 Linux 上的跨平台对账。
     # 金标摘要套件随后面的 cargo test --workspace 跑（字体子集已入库，
@@ -36,7 +36,20 @@ jobs:
         cargo xtask layers
         cargo xtask ratchet
     - name: Run tests
-      run: cargo test --workspace --exclude rmark-web-view --exclude rmark-wasm-digest --verbose
+      run: cargo test --workspace --exclude rmark-web-view --exclude rmark-wasm-digest --exclude rmark-gpui-view --exclude rmark-gpui-app --verbose
+
+  # 原生适配线（Plan C，附录 D-8）：gpui 两 crate 依赖 x11/wayland 系统
+  # 库，不进 Linux sweep；xilem 两 crate 留在 sweep。维护契约：任何触及
+  # ViewEvent 语义的内核（component）改动，必须双线编译 + 测试——本 job
+  # 就是那条机器化的门。触发时机沿用省分钟政策（tag / 手动 dispatch）。
+  adapter-lines:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Check adapter crates
+      run: cargo check -p rmark-xilem-view -p rmark-gpui-view -p rmark-xilem-app -p rmark-gpui-app --verbose
+    - name: Test adapter crates
+      run: cargo test -p rmark-xilem-view -p rmark-gpui-view --verbose
 
   # 交叉 type-check：wasm 线的代码宿主 sweep 不编译，曾静默烂掉。cargo
   # check 不链接，runner 上 rustup target add 即可。数据/解析层四 crate 之外，

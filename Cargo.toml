@@ -14,6 +14,13 @@ members = [
     # in the native sweep (spec appendix C-11).
     "crates/wasm-digest",
     "crates/web-view",
+    # Native adapter line (Plan C, spec §5.13 + appendix D). gpui two stay
+    # out of the Linux CI sweep (x11/wayland system libs); the windows-only
+    # `adapter-lines` job covers them.
+    "crates/xilem-view",
+    "crates/xilem-app",
+    "crates/gpui-view",
+    "crates/gpui-app",
     # Workspace rule enforcement (`cargo xtask layers` / `ratchet`); never shipped.
     "xtask",
 ]
@@ -65,6 +72,30 @@ wgpu = { version = "28.0.0", features = ["webgpu", "wgsl", "fragile-send-sync-no
 imaging_vello = "0.0.1"
 # CPU fallback presentation (Plan B Task 4): vello_cpu whole-viewport raster.
 imaging_vello_cpu = "0.0.1"
+# Native adapter line (Plan C, spec §5.13 + appendix D). xilem / masonry
+# pin is shared with rword so the Widget types line up across the family;
+# masonry / vello / imaging types are always reached through
+# `xilem::masonry::{core, imaging, kurbo, ...}` re-exports — the adapters
+# never depend on masonry or vello directly.
+xilem = { git = "https://github.com/linebender/xilem", rev = "271a27a6d4a930f7878d404f9014e3c50a3a9b88" }
+# Test harness for masonry widgets; same pin as xilem so Widget types match.
+masonry_testing = { git = "https://github.com/linebender/xilem", rev = "271a27a6d4a930f7878d404f9014e3c50a3a9b88" }
+# gpui-pre is the gpui-kit maintainer's snapshot republish of zed@08cbb88 —
+# official crates.io gpui is a year stale. kit 0.8.1 pins gpui-pre =0.3.10;
+# the four entries bump only as one lockstep batch (rword same contract).
+gpui-pre = "=0.3.10"
+gpui-pre-platform = "=0.3.10"
+gpui-kit = "=0.8.1"
+gpui-kit-assets = "=0.8.1"
+# Name-table parsing for the gpui font cache (FontData carries no family
+# string); pixel-buffer helpers for the sink's RenderImage conversion.
+ttf-parser = "0.25"
+smallvec = "1"
+# xilem-app host: file dialogs + GPU preflight (blocking adapter probe).
+rfd = "0.15"
+pollster = "0.4"
+# Constructing ScrollDelta::PixelDelta in the masonry event tests.
+dpi = "0.1"
 
 # Workspace members (path deps; keys match package names).
 rmark-corpus = { path = "crates/corpus" }
@@ -76,6 +107,10 @@ rmark-layout = { path = "crates/layout" }
 rmark-renderer = { path = "crates/renderer" }
 rmark-component = { path = "crates/component" }
 rmark-export = { path = "crates/export" }
+rmark-xilem-view = { path = "crates/xilem-view" }
+rmark-xilem-app = { path = "crates/xilem-app" }
+rmark-gpui-view = { path = "crates/gpui-view" }
+rmark-gpui-app = { path = "crates/gpui-app" }
 
 # Wasm profile: selected only by wasm-pack in a later plan; native hosts
 # keep the default [profile.release] codegen. opt-level "2" over "z" —

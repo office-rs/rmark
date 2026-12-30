@@ -10,10 +10,11 @@ rmark is the office-rs family's markdown member: a Rust + GPU markdown
 rendering; hosts own the window/event loop and forward events. One kernel,
 two targets: native (imaging Scene → Vello) and web (WASM + WebGPU, vello_cpu
 fallback) must lay out identically — the golden digest suite pins that
-(native tests + the node-side `tools/digest-check.mjs`). The read-only
-headless kernel (Plan A) and the web line (Plan B: `rmark-web-view`,
-`@office-rs/rmark` SDK, `rmark-web-app`) are DONE. Editing is phase 2;
-xilem / gpui adapters are Plan C.
+(native tests + the node-side `tools/digest-check.mjs`). Plans A+B+C are
+DONE: the headless kernel, the web line (`rmark-web-view`,
+`@office-rs/rmark` SDK, `rmark-web-app`) and the native adapter lines
+(`rmark-xilem-view`/`rmark-gpui-view` + reference hosts). Editing is
+phase 2.
 
 ## Golden Rules
 
@@ -48,6 +49,9 @@ xilem / gpui adapters are Plan C.
 ```bash
 cargo test -j 2 --workspace      # -j 2 on this machine (link.exe 1102 above that)
 cargo test -p rmark-layout       # crate-scoped
+cargo test -p rmark-xilem-view -p rmark-gpui-view   # native adapter lines
+cargo run -p rmark-xilem-app     # xilem reference host (GUI)
+cargo run -p rmark-gpui-app      # gpui reference host (GUI, Windows-only build)
 cargo clippy --no-deps           # lint target crates, not deps
 cargo bench -p rmark-parser -p rmark-layout   # criterion benches; baseline docs/design/perf-baseline.md
 cargo xtask layers               # layer rule (table in xtask/src/layers.rs)
@@ -74,8 +78,12 @@ cd crates/web-app && npm run type-check && npm test && npm run smoke:nogpu
 | 3 render | `rmark-renderer` | `DocumentLayout` → `imaging::record::Scene` + chrome |
 | 5 facade | `rmark-component` | `MarkdownComponent` (read-only phase 1) |
 | 5 facade | `rmark-export` | `to_html` / `render_to_scene` (peer of component) |
+| 7 adapter | `rmark-xilem-view` | masonry `MarkdownWidget` + xilem `markdown()` view, command queue |
+| 7 adapter | `rmark-gpui-view` | `MarkdownGpuiView` Entity/Element, two-half `GpuiSink`, `GpuiMarkdownHandle` (Windows-only build) |
 | 7 web | `rmark-web-view` | wasm factories, WebGPU replay + vello_cpu fallback, callback bridge |
 | 7 web | `rmark-wasm-digest` | node-side golden digest surface (`tools/digest-check.mjs`) |
+| 8 host | `crates/xilem-app` | xilem reference host (toolbar/outline/status, rfd open, GPU preflight) |
+| 8 host | `crates/gpui-app` | gpui reference host (Windows-only build) |
 | 8 host | `crates/web-app` | Vite + Vue 3 reference host (npm package, not a crate) |
 | dev | `rmark-corpus` | deterministic markdown corpus for tests/benches |
 | dev | `xtask` | layers/ratchet/wasm-size rule enforcement |
@@ -93,7 +101,9 @@ Read the matching file BEFORE working in an area:
 | Architecture overview / perf + wasm baseline | docs/design/01-architecture-overview.md · docs/design/perf-baseline.md |
 | Web line (SDK/adapter/host) design | docs/design/02-web-sdk-and-adapters.md |
 | Web adapter internals (contracts) | crates/web-view/AGENTS.md |
-| Next work | Plans A+B are DONE and merged; next: Plan C (xilem/gpui adapters), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
+| Native adapter lines (xilem/gpui) design | docs/design/03-native-adapters.md |
+| Native adapter internals (contracts) | crates/gpui-view/AGENTS.md |
+| Next work | Plans A+B+C are DONE and merged; next: Plan C follow-ups (host acceptance items), phase-2 editing, plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
@@ -114,3 +124,7 @@ Read the matching file BEFORE working in an area:
   Cygwin 2.7 — NEVER bare `pip`.
 - Golden tests use `FontLoader::new_wasm()` + committed font subsets, so
   they never read system fonts and never skip on a bare machine.
+- The gpui two crates (`rmark-gpui-view`, `rmark-gpui-app`) build on
+  Windows only; CI's Linux sweep excludes them and the `adapter-lines`
+  job (windows-latest) compiles + tests both adapter lines. A kernel
+  change touching `ViewEvent` semantics must keep that job green.

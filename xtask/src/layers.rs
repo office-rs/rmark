@@ -92,6 +92,18 @@ pub const FORBIDDEN_DEPS: &[(&str, &str)] = &[
     ("rmark-web-view", "pulldown-cmark"),
     ("rmark-wasm-digest", "imaging"),
     ("rmark-wasm-digest", "vello"),
+    // Native adapter line (spec §5.13, appendix D): both adapters replay
+    // Scenes but never parse or shape — masonry/vello/imaging types arrive
+    // through xilem's re-exports, and the hosts stay above the adapters
+    // (no direct rmark-layout reach-around).
+    ("rmark-xilem-view", "pulldown-cmark"),
+    ("rmark-xilem-view", "vello"),
+    ("rmark-xilem-view", "parley"),
+    ("rmark-gpui-view", "vello"),
+    ("rmark-gpui-view", "parley"),
+    ("rmark-gpui-view", "pulldown-cmark"),
+    ("rmark-xilem-app", "rmark-layout"),
+    ("rmark-gpui-app", "rmark-layout"),
 ];
 
 /// One workspace member and its edges to other workspace members.

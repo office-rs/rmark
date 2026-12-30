@@ -1,0 +1,24 @@
+# rmark-gpui-app — the gpui reference host (spec §5.13): toolbar,
+# outline sidebar, status bar over MarkdownGpuiView + GpuiMarkdownHandle.
+# Layer 8; never touches rmark-layout directly. No embedded icon, no
+# build.rs.
+[package]
+name = "rmark-gpui-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Reference gpui host for rmark."
+
+[[bin]]
+name = "rmark-gpui-app"
+path = "src/main.rs"
+
+[dependencies]
+rmark-component.workspace = true
+rmark-theme.workspace = true
+rmark-gpui-view.workspace = true
+gpui-pre.workspace = true
+gpui-pre-platform.workspace = true
+# Host UI chrome kit (buttons); kit 0.8.1 pins gpui-pre =0.3.10.
+gpui-kit = { workspace = true, features = ["assets"] }
+gpui-kit-assets.workspace = true

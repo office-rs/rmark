@@ -1,0 +1,27 @@
+# rmark-gpui-view — the gpui adapter line (spec §5.13, appendix D):
+# MarkdownGpuiView Entity/Element replaying the imaging Scene IR through a
+# two-half PaintSink (recording half testable without a window). Layer 7.
+[package]
+name = "rmark-gpui-view"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "MarkdownGpuiView for gpui hosts."
+
+[dependencies]
+rmark-component.workspace = true
+# Theme/mode types for the handle verbs (set_theme/set_mode).
+rmark-theme.workspace = true
+# imaging Scene IR types (PaintSink/FontData/GlyphRun) for the sink.
+imaging.workspace = true
+gpui-pre.workspace = true
+# Name-table parsing for font_cache (FontData carries no family string).
+ttf-parser.workspace = true
+# Sink image path: rmark hands over decoded RGBA pixels; the image crate
+# supplies the RgbaImage/Frame types gpui's RenderImage wraps.
+image.workspace = true
+smallvec.workspace = true
+
+[dev-dependencies]
+# Headless event smoke: TestAppContext + VisualTestContext.
+gpui-pre = { workspace = true, features = ["test-support"] }

@@ -7,17 +7,52 @@ web 双目标逐像素一致；源码即真相，保真优先于一切。
 
 ## 当前状态
 
-**Phase 1 内核 + Web 线已落地**：`Source` → pulldown-cmark 解析 → 排版
-（`office_rs_fonts::shape_line` + 极简 first-fit 断行器）→ 带源码映射的
-`DocumentLayout` → `imaging::record::Scene`，配黄金摘要锁定排版结果
-（native 与 wasm 在 node 里对同一基线逐位对账）。浏览器侧 `@office-rs/rmark`
-SDK（WebGPU + vello_cpu 回退、字体切片流、双入口）与参考宿主
-`crates/web-app` 可用；native 适配线（xilem / gpui）进行中。
+**Phase 1 全部落地**：内核 + Web + 原生两线；编辑为 Phase 2。`Source` →
+pulldown-cmark 解析 → 排版（`office_rs_fonts::shape_line` + 极简
+first-fit 断行器）→ 带源码映射的 `DocumentLayout` →
+`imaging::record::Scene`，配黄金摘要锁定排版结果（native 与 wasm 在
+node 里对同一基线逐位对账）。浏览器侧 `@office-rs/rmark` SDK（WebGPU +
+vello_cpu 回退、字体切片流、双入口）与参考宿主 `crates/web-app` 可用；
+原生两线（xilem / gpui）与参考宿主 `crates/xilem-app`、`crates/gpui-app`
+可用（设计见
+[docs/design/03-native-adapters.md](docs/design/03-native-adapters.md)）。
 
 ## Live Demo
 
 <https://office-rs.github.io/rmark/>（GitHub Pages，手动 dispatch 部署；
 浏览器要求 WebGPU——Chrome/Edge 113+，无 WebGPU 自动 CPU 回退。）
+
+## Native Quick Start
+
+xilem（命令队列 + 链式回调；运行 `cargo run -p rmark-xilem-app` 可看
+参考宿主）：
+
+```rust
+use rmark_xilem_view::{command_queue, markdown};
+
+let commands = command_queue();
+let view = markdown::<AppState>(commands.clone())
+    .on_change(|state, revision| state.revision = revision)
+    .on_link_click(|state, target| {
+        if let LinkTarget::Url(url) = target { open_url(&url); }
+    });
+commands.lock().unwrap().push(
+    MarkdownCommand::component(|c| c.load_source(markdown_text)),
+);
+```
+
+gpui（Entity + 事件订阅；运行 `cargo run -p rmark-gpui-app` 可看参考
+宿主）：
+
+```rust
+let view = cx.new(|cx| MarkdownGpuiView::new(MarkdownConfig::default(), cx));
+cx.subscribe(&view, |this, _, event: &MarkdownGpuiEvent, cx| {
+    if let MarkdownGpuiEvent::LinkClick(LinkTarget::Url(url)) = event {
+        open_url(url);
+    }
+}).detach();
+GpuiMarkdownHandle::new(view.clone()).load_source(markdown_text, cx);
+```
 
 ## Web Quick Start
 

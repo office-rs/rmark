@@ -19,7 +19,9 @@ rmark 是 office-rs 家族的 markdown 成员：Rust + GPU 的高性能 markdown
             │
 第 5 层   component                         export ◀── parser · layout · renderer
             │                               （与 component 平级，互不相见）
-第 6 层   xilem-view · gpui-view · web-view · file（后续 Plan B/C）
+第 7 层   xilem-view · gpui-view · web-view · file（Plan B/C 已落 web/xilem/gpui）
+            │
+第 8 层   xilem-app · gpui-app · web-app（参考宿主）
 ```
 
 | 层 | 包名 | 目录 | 职责 |
@@ -32,8 +34,13 @@ rmark 是 office-rs 家族的 markdown 成员：Rust + GPU 的高性能 markdown
 | 3 渲染 | `rmark-renderer` | `crates/renderer` | DocumentLayout → `imaging::record::Scene` + 选区/滚动条/hover chrome |
 | 5 门面 | `rmark-component` | `crates/component` | `MarkdownComponent`：事件、选区、滚动、图片、渐进布局 |
 | 5 门面 | `rmark-export` | `crates/export` | `to_html` / `render_to_scene`（无头宿主唯一入口） |
+| 7 适配 | `rmark-xilem-view` | `crates/xilem-view` | masonry `MarkdownWidget` + xilem `markdown()` 视图（命令队列、零胶水 Scene 重放） |
+| 7 适配 | `rmark-gpui-view` | `crates/gpui-view` | `MarkdownGpuiView` Entity/Element（两半 `GpuiSink`、`FontCache`、`GpuiMarkdownHandle`） |
 | dev | `rmark-corpus` | `crates/corpus` | 确定性语料生成器（测试/基准） |
 | dev | `xtask` | `xtask` | `layers` 分层检查 + 文件/clippy 棘轮 |
+
+适配线与参考宿主（`crates/xilem-app`、`crates/gpui-app`）的设计：
+[03-native-adapters.md](03-native-adapters.md)。
 
 ## 数据流
 

@@ -450,3 +450,21 @@ TS SDK 选项（`Rmark.init(el, opts)`）：`editable`、`mode`、`theme`、`fon
 | D-7 | 命令队列在 xilem adapter：`MarkdownCommand::{Component(Arc<dyn Fn(&mut MarkdownComponent) + Send + Sync>), Copy}`；gpui 线不用队列，宿主经 `GpuiMarkdownHandle` 直接 `entity.update(cx, ..)` | rword 两线同款（gpui spec A4） |
 | D-8 | CI：`rust.yml` 增 `adapter-lines` job（windows-latest：两线 `cargo check` + `cargo test`）；Linux sweep 排除 `rmark-gpui-view` / `rmark-gpui-app`（x11/wayland 系统库），xilem 两 crate 留在 sweep 内 | rword `rust.yml` 现状 |
 | D-9 | 宿主 GPU 预检：xilem-app 移植 rword `preflight_gpu`（拒绝 WARP 软件适配器，弹窗后退出）；gpui-app 依赖 gpui 自身的失败路径 | rword 同款 |
+
+## 附录 E：Phase 2 编辑线决议（2026-12-30，写 Plan D 时对照 rword 三条适配线的输入实现核实后）
+
+Phase 2 拆三份：**Plan D** 编辑内核 + 源码模式可编辑（三条适配线）、**Plan E** 结构化变换 + 实时预览 + 所见即所得、**Plan F** `rmark-file` + 格式化 + 外部修改。§5.12 的规则不变；以下是 §5.12 没写到、Plan D 必须定的。
+
+| # | 决议 | 依据 |
+|---|---|---|
+| E-1 | `rmark-editor`（第 5 层）只放三样东西：`TextEdit`、`History`（undo 组 = 反向 `TextEdit` 列表 + 合并规则）、光标运动纯函数（字符 / 词 / 行 / 文档首尾）。它不持有文本——文本在 `rmark_doc::Source`，编辑器是"对 Source 的操作集" | 源码即真相；避免第二个真相对象 |
+| E-2 | **Plan D 里编辑是源码模式的能力**：`set_editable(true)` 自动切到 `Mode::Source`；渲染模式下编辑随 Plan E 的实时预览 / 所见即所得一起到来。源码模式下行与源码 1:1，插入符几何 = `rect_of(cursor)`，无需新几何 | §8 Phase 2 顺序：Source 可编辑 → LivePreview → WYSIWYG |
+| E-3 | `Key` 扩展：`Char(char)`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`（保留 A / 方向 / Page / Home / End）；`ViewEvent` 加 `ImePreedit { text, cursor }`、`ImeCommit { text }`、`Paste { text }`——与 rword 同形，三条适配线的翻译表可移植 | rword `event.rs` 形状 |
+| E-4 | 插入符与闪烁：`Chrome.caret: Option<Rect>`，500 ms 翻转由组件 `tick_blink()` 驱动，`needs_frame()` 在可编辑且聚焦时返回 `At(下次翻转)`。Web 线的定时循环天然处理 `At`；原生两线在 `At` 期间请求动画帧（vsync 节拍，只在插入符可见时发生——rword 同款） | §5.5 按需循环；rword `FrameNeed` 机制 |
+| E-5 | 预编辑（IME 组合中文字）：组件持有 `preedit: Option<String>`，**不重排版**；`LayoutEngine::shape_preedit(text) -> PlacedLine` 单行无换行，渲染 chrome 把它画在插入符处并加下划线 | rword `PreeditLayout` 同款；避免每击键全量重排 |
+| E-6 | dirty 与 undo：`apply` 使 `revision += 1`，`is_dirty = revision != saved_revision`（已有）。合并规则：同一位置 500 ms 内连续键入 → 一个 undo 组；Backspace/Delete 连按同理；替换选区、粘贴、IME 提交、撤销后的新编辑各自成组。`reload(text)`：替换源码、清空历史、标记干净 | §5.12 "undo = 反向 TextEdit + 合并"；rword input-group spec |
+| E-7 | IME 策略按线照抄 rword：Web = 透明 `<textarea>` 层（compositionstart/update/end + beforeinput 的 CJK 降级原子提交，每帧按 `caretRect` 定位）；xilem = masonry `accepts_text_input` 启动会话 + `TextEvent::Ime` + `set_ime_area(插入符)`；gpui = `EntityInputHandler` + `ImeBridge`（拉→推），**普通字符只走 input-handler 通道**，按键通道只传命名键与快捷键（rword review C1：双通道会双插） | rword 三线已验证的实现 |
+| E-8 | 剪贴板：复制已有；`cut` = 复制 + 删除选区；`paste` 一期**只接纯文本**（`ViewEvent::Paste { text }`），markdown / HTML 风味留给 Plan E/F | 范围 |
+| E-9 | `editing` feature 贯通：`rmark-component/editing = ["dep:rmark-editor"]`，三条适配线各自转发 feature；SDK `/view` 构建（`--no-default-features`）天然不含编辑；`RmarkEditor` 类型只在完整入口出现；无 feature 时 `set_editable(true)` 仍返回 false | §5.14 |
+| E-10 | 编辑后保持插入符可见：每次编辑 / 光标运动后 `scroll_y` 钳到让插入符矩形落在视口内（上下各留 40 px）；Shift + 方向 / Home / End 扩展选区；Ctrl + Left/Right 按词（ASCII 空白边界）移动 | 常规编辑器行为 |
+| E-11 | 每击键管线 = `String::replace_range` → 重建行索引 → 全量重解析（毫秒级）→ 源码模式按行块缓存重排版 → 只重画。spec §6.2 的"击键到上屏 ≤ 16 ms（1 MB）"在本 plan 用 bench 钉 | §5.4 块缓存；§6.2 |

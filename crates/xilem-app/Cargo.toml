@@ -1,0 +1,27 @@
+# rmark-xilem-app — the xilem reference host (spec §5.13): toolbar,
+# outline sidebar, status bar over `markdown_with_config`. Layer 8; never
+# touches rmark-layout directly (the adapter owns rendering).
+[package]
+name = "rmark-xilem-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Reference xilem host for rmark."
+
+[[bin]]
+name = "rmark-xilem-app"
+path = "src/main.rs"
+
+[dependencies]
+rmark-component.workspace = true
+rmark-theme.workspace = true
+rmark-xilem-view.workspace = true
+xilem.workspace = true
+# File dialogs (open .md) for the host.
+rfd.workspace = true
+# Startup GPU preflight (src/preflight.rs): enumerate adapters before any
+# window exists. Pinned to the lock's wgpu 28 (already built via masonry)
+# so no second copy of wgpu enters the graph.
+wgpu.workspace = true
+# Blocking adapter request for the preflight; already in the dep graph.
+pollster.workspace = true

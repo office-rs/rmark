@@ -1,0 +1,21 @@
+# rmark-xilem-view — the xilem/masonry adapter line (spec §5.13, appendix
+# D): masonry MarkdownWidget + the xilem `markdown()` view. Layer 7.
+# Masonry / imaging types arrive only through xilem's re-exports.
+[package]
+name = "rmark-xilem-view"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "MarkdownWidget and markdown() view for xilem hosts."
+
+[dependencies]
+rmark-component.workspace = true
+xilem.workspace = true
+
+[dev-dependencies]
+# Constructing ScrollDelta::PixelDelta in masonry_events unit tests.
+dpi.workspace = true
+# Headless TestHarness driving MarkdownWidget (same git pin as xilem).
+masonry_testing.workspace = true
+# The image-block harness assertion matches on laid block content.
+rmark-layout.workspace = true

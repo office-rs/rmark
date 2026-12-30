@@ -14,9 +14,13 @@ pub mod selection;
 pub use callbacks::{OutlineItem, PointerCursor};
 pub use config::{Duration, FrameNeed, Instant, MarkdownConfig, Progressive, Modifiers};
 pub use event::{Hit, Key, LinkTarget, MouseButton, ViewEvent};
-pub use images::{ImageLoader, ImageState};
+pub use images::{ImageInbox, ImageLoader, ImageState, InboxImageLoader};
 pub use markdown_component::MarkdownComponent;
 pub use render_target::RenderTarget;
+
+#[cfg(test)]
+#[path = "images_tests.rs"]
+mod images_tests;
 
 // Re-exports the facade's public geometry/mode types (the plan's §5.6
 // surface names them without a layout path).

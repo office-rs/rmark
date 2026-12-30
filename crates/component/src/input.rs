@@ -11,7 +11,11 @@ impl MarkdownComponent {
 pub fn handle_event(&mut self, event: &ViewEvent) {
         match event {
             ViewEvent::MouseScroll { delta_y, .. } => {
-                self.scroll_to(0.0, self.scroll.1 - delta_y);
+                // Web convention: positive `delta_y` scrolls DOWN (browser
+                // `WheelEvent.deltaY`, and both native adapters negate
+                // winit's opposite sign). rword's kernel adds the delta
+                // the same way.
+                self.scroll_to(0.0, self.scroll.1 + delta_y);
             }
             ViewEvent::Resize { width, height } => self.set_viewport_size(*width, *height),
             ViewEvent::FocusGained | ViewEvent::FocusLost => {

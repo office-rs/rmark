@@ -1,0 +1,234 @@
+//! Xilem `View` wrapping [`MarkdownWidget`].
+//!
+//! `markdown(queue)` embeds a markdown widget in a xilem view tree and
+//! exposes the component's callback surface as chainable handlers:
+//!
+//! ```ignore
+//! markdown(state.commands.clone())
+//!     .on_change(|state, revision| state.mark_dirty(revision))
+//!     .on_link_click(|state, target| state.open(target))
+//! ```
+//!
+//! Host→widget imperative access (toolbar buttons, file loads) goes
+//! through the shared [`MarkdownCommandQueue`]: push closures
+//! (`MarkdownCommand::component`) or `MarkdownCommand::Copy` from event
+//! handlers, and every rebuild — which always follows an
+//! [`MessageResult::Action`] rerun — drains them into
+//! [`MarkdownWidget::with_component`].
+//!
+//! The `Action` type parameter is fixed to `()`: any handled callback
+//! yields `MessageResult::Action(())`, rerunning the app logic (status
+//! bar refresh, command drain).
+
+use std::marker::PhantomData;
+use std::ops::Range;
+use std::path::PathBuf;
+
+use rmark_component::{ImageState, LinkTarget, MarkdownConfig, OutlineItem};
+use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
+use xilem::{Pod, ViewCtx};
+
+use crate::commands::{MarkdownCommandQueue, MarkdownWidgetAction};
+use crate::markdown_widget::MarkdownWidget;
+
+/// A callback handler: receives the app state and the event payload.
+type Handler<State, Payload> = Box<dyn Fn(&mut State, Payload) + Send + Sync>;
+
+/// The xilem view for a markdown widget. Create with [`markdown`] or
+/// [`markdown_with_config`].
+#[must_use = "View values do nothing unless provided to Xilem."]
+pub struct MarkdownView<State> {
+    queue: MarkdownCommandQueue,
+    config: MarkdownConfig,
+    image_base: Option<PathBuf>,
+    on_change: Option<Handler<State, u64>>,
+    on_outline_change: Option<Handler<State, Vec<OutlineItem>>>,
+    on_selection_change: Option<Handler<State, Option<Range<usize>>>>,
+    on_link_click: Option<Handler<State, LinkTarget>>,
+    on_image_state_change: Option<Handler<State, (String, ImageState)>>,
+    on_layout_complete: Option<Handler<State, ()>>,
+    phantom: PhantomData<fn() -> State>,
+}
+
+/// Embed a markdown view with the default configuration.
+pub fn markdown<State: 'static>(queue: MarkdownCommandQueue) -> MarkdownView<State> {
+    markdown_with_config(queue, MarkdownConfig::default())
+}
+
+/// Embed a markdown view with an explicit configuration.
+pub fn markdown_with_config<State: 'static>(
+    queue: MarkdownCommandQueue,
+    config: MarkdownConfig,
+) -> MarkdownView<State> {
+    MarkdownView {
+        queue,
+        config,
+        image_base: None,
+        on_change: None,
+        on_outline_change: None,
+        on_selection_change: None,
+        on_link_click: None,
+        on_image_state_change: None,
+        on_layout_complete: None,
+        phantom: PhantomData,
+    }
+}
+
+impl<State: 'static> MarkdownView<State> {
+    /// Document changed; payload is the new source revision.
+    pub fn on_change(mut self, f: impl Fn(&mut State, u64) + Send + Sync + 'static) -> Self {
+        self.on_change = Some(Box::new(f));
+        self
+    }
+
+    /// The heading outline was rebuilt.
+    pub fn on_outline_change(
+        mut self,
+        f: impl Fn(&mut State, Vec<OutlineItem>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_outline_change = Some(Box::new(f));
+        self
+    }
+
+    /// The selection moved (or collapsed to none).
+    pub fn on_selection_change(
+        mut self,
+        f: impl Fn(&mut State, Option<Range<usize>>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_selection_change = Some(Box::new(f));
+        self
+    }
+
+    /// An external link was clicked — the host opens it.
+    pub fn on_link_click(
+        mut self,
+        f: impl Fn(&mut State, LinkTarget) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_link_click = Some(Box::new(f));
+        self
+    }
+
+    /// An image url changed state (Pending/Ready/Failed).
+    pub fn on_image_state_change(
+        mut self,
+        f: impl Fn(&mut State, (String, ImageState)) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_image_state_change = Some(Box::new(f));
+        self
+    }
+
+    /// The progressive layout tail finished.
+    pub fn on_layout_complete(mut self, f: impl Fn(&mut State) + Send + Sync + 'static) -> Self {
+        self.on_layout_complete = Some(Box::new(move |state, (): ()| f(state)));
+        self
+    }
+
+    /// Base directory for relative image urls (typically the opened
+    /// document's parent). Applied on the next rebuild when it differs
+    /// from the previous value.
+    pub fn image_base(mut self, base: PathBuf) -> Self {
+        self.image_base = Some(base);
+        self
+    }
+}
+
+impl<State: 'static> ViewMarker for MarkdownView<State> {}
+
+impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
+    type Element = Pod<MarkdownWidget>;
+    type ViewState = ();
+
+    fn build(&self, ctx: &mut ViewCtx, _state: &mut State) -> (Self::Element, Self::ViewState) {
+        let widget = MarkdownWidget::new(self.config.clone());
+        (ctx.with_action_widget(|ctx| ctx.create_pod(widget)), ())
+    }
+
+    fn rebuild(
+        &self,
+        prev: &Self,
+        (): &mut Self::ViewState,
+        _ctx: &mut ViewCtx,
+        mut element: Mut<'_, Self::Element>,
+        _state: &mut State,
+    ) {
+        // Drain host commands queued since the last rerun. This is the
+        // second half of the host→widget channel: every handler that
+        // pushed a command also returned Action(()) (directly or through a
+        // sibling view), which triggered this rebuild.
+        let commands: Vec<_> = std::mem::take(&mut *self.queue.lock().unwrap());
+        for command in commands {
+            MarkdownWidget::with_component(&mut element, &command);
+        }
+        if self.image_base != prev.image_base {
+            if let Some(base) = &self.image_base {
+                MarkdownWidget::set_image_base(&mut element, base.clone());
+            }
+        }
+    }
+
+    fn teardown(&self, (): &mut Self::ViewState, _: &mut ViewCtx, _: Mut<'_, Self::Element>) {}
+
+    fn message(
+        &self,
+        (): &mut Self::ViewState,
+        message: &mut MessageCtx,
+        _element: Mut<'_, Self::Element>,
+        app_state: &mut State,
+    ) -> MessageResult<()> {
+        debug_assert!(
+            message.remaining_path().is_empty(),
+            "id path should be empty in MarkdownView::message"
+        );
+        // take_message returns the type-erased action box.
+        let Some(action) = message.take_message::<MarkdownWidgetAction>() else {
+            return MessageResult::Stale;
+        };
+        let mut handled = false;
+        match *action {
+            MarkdownWidgetAction::Changed(revision) => {
+                if let Some(f) = &self.on_change {
+                    f(app_state, revision);
+                    handled = true;
+                }
+            }
+            MarkdownWidgetAction::OutlineChanged(items) => {
+                if let Some(f) = &self.on_outline_change {
+                    f(app_state, items);
+                    handled = true;
+                }
+            }
+            MarkdownWidgetAction::SelectionChanged(sel) => {
+                if let Some(f) = &self.on_selection_change {
+                    f(app_state, sel);
+                    handled = true;
+                }
+            }
+            MarkdownWidgetAction::LinkClick(target) => {
+                if let Some(f) = &self.on_link_click {
+                    f(app_state, target);
+                    handled = true;
+                }
+            }
+            MarkdownWidgetAction::ImageStateChanged { url, state } => {
+                if let Some(f) = &self.on_image_state_change {
+                    f(app_state, (url, state));
+                    handled = true;
+                }
+            }
+            MarkdownWidgetAction::LayoutComplete => {
+                if let Some(f) = &self.on_layout_complete {
+                    f(app_state, ());
+                    handled = true;
+                }
+            }
+            // Consumed internally by the widget's drain; never submitted.
+            // Handled defensively in case of a stale queue.
+            MarkdownWidgetAction::PointerCursorChanged(_) => {}
+        }
+        if handled {
+            MessageResult::Action(())
+        } else {
+            MessageResult::Nop
+        }
+    }
+}

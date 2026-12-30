@@ -1,0 +1,462 @@
+//! Headless `MarkdownWidget` behaviour over `masonry_testing::TestHarness`
+//! (rword's `word_widget_harness.rs` shape, read-only face).
+//!
+//! Geometry assertions use `probe(rect_of(..))` relative rectangles and
+//! component-level reads — never absolute pixels — so system fonts are
+//! fine and no golden subset is needed.
+
+use std::sync::{Arc, Mutex};
+
+use masonry_testing::TestHarness;
+use rmark_component::{FrameNeed, MarkdownConfig, Progressive};
+use rmark_layout::BlockContent;
+use rmark_xilem_view::{command_queue, MarkdownCommand, MarkdownWidget, MarkdownWidgetAction};
+use xilem::masonry::core::keyboard::{Key as MasonryKey, KeyState};
+use xilem::masonry::core::{
+    Handled, KeyboardEvent, Modifiers, PointerButton, PointerButtonEvent, PointerEvent, PointerId,
+    PointerInfo, PointerState, PointerScrollEvent, PointerType, ScrollDelta, TextEvent, Widget,
+};
+use xilem::masonry::dpi::{PhysicalPosition, PhysicalSize};
+use xilem::masonry::theme::default_property_set;
+
+/// A `PointerInfo` for the primary mouse (mirrors the harness's own const).
+const MOUSE: PointerInfo = PointerInfo {
+    pointer_id: Some(PointerId::PRIMARY),
+    persistent_device_id: None,
+    pointer_type: PointerType::Mouse,
+};
+
+fn create_harness(config: MarkdownConfig) -> TestHarness<MarkdownWidget> {
+    let mut harness = TestHarness::create_with_size(
+        default_property_set(),
+        MarkdownWidget::new(config).prepare(),
+        PhysicalSize::new(800, 600),
+    );
+    // The reference hosts focus the view at startup; mirror that so
+    // keyboard events reach the widget like they do in a real window.
+    harness.focus_on(Some(harness.root_id()));
+    harness
+}
+
+fn probe<R: Send + 'static>(
+    harness: &mut TestHarness<MarkdownWidget>,
+    f: impl Fn(&mut rmark_component::MarkdownComponent) -> R + Send + Sync + 'static,
+) -> R {
+    let out = Arc::new(Mutex::new(None));
+    let sink = out.clone();
+    let command: MarkdownCommand =
+        MarkdownCommand::component(move |c| *sink.lock().unwrap() = Some(f(c)));
+    harness.edit_root_widget(|mut w| MarkdownWidget::with_component(&mut w, &command));
+    let result = out.lock().unwrap().take().expect("probe ran");
+    result
+}
+
+fn run_command(harness: &mut TestHarness<MarkdownWidget>, command: &MarkdownCommand) {
+    harness.edit_root_widget(|mut w| MarkdownWidget::with_component(&mut w, command));
+}
+
+fn load(harness: &mut TestHarness<MarkdownWidget>, text: &str) {
+    let text = text.to_string();
+    run_command(harness, &MarkdownCommand::component(move |c| {
+        c.load_source(&text)
+    }));
+    // Real hosts paint right after a load; the first paint builds the
+    // layout and issues the image requests.
+    harness.render();
+}
+
+fn queue() -> rmark_xilem_view::MarkdownCommandQueue {
+    command_queue()
+}
+
+fn drain_actions(harness: &mut TestHarness<MarkdownWidget>) -> Vec<MarkdownWidgetAction> {
+    let mut out = Vec::new();
+    while let Some((action, _)) = harness.pop_action::<MarkdownWidgetAction>() {
+        out.push(action);
+    }
+    out
+}
+
+fn click(harness: &mut TestHarness<MarkdownWidget>, x: f64, y: f64) {
+    let state = || PointerState {
+        position: PhysicalPosition::new(x, y),
+        count: 1,
+        ..PointerState::default()
+    };
+    harness.process_pointer_event(PointerEvent::Down(PointerButtonEvent {
+        pointer: MOUSE,
+        button: Some(PointerButton::Primary),
+        state: state(),
+    }));
+    harness.process_pointer_event(PointerEvent::Up(PointerButtonEvent {
+        pointer: MOUSE,
+        button: Some(PointerButton::Primary),
+        state: state(),
+    }));
+}
+
+fn wheel(
+    harness: &mut TestHarness<MarkdownWidget>,
+    delta: ScrollDelta,
+    scale_agnostic_mods: Modifiers,
+) -> Handled {
+    harness.process_pointer_event(PointerEvent::Scroll(PointerScrollEvent {
+        pointer: MOUSE,
+        delta,
+        state: PointerState {
+            position: PhysicalPosition::new(400.0, 300.0),
+            modifiers: scale_agnostic_mods,
+            ..PointerState::default()
+        },
+    }))
+}
+
+fn key_down(harness: &mut TestHarness<MarkdownWidget>, key: MasonryKey, modifiers: Modifiers) -> Handled {
+    harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
+        state: KeyState::Down,
+        key,
+        modifiers,
+        ..KeyboardEvent::default()
+    }))
+}
+
+/// N paragraphs of filler: `large_markdown(200)` comfortably exceeds the
+/// 600 px viewport, `large_markdown(2000)` exercises the progressive tail.
+fn large_markdown(paragraphs: usize) -> String {
+    let mut s = String::new();
+    for i in 0..paragraphs {
+        s.push_str(&format!(
+            "Paragraph {i} with enough text to wrap onto its own line.\n\n"
+        ));
+    }
+    s
+}
+
+/// Center of a component-space rect (viewport coords; scroll is zero in
+/// these tests).
+fn center(r: rmark_component::LayoutRect) -> (f64, f64) {
+    (
+        f64::from((r.x0 + r.x1) / 2.0),
+        f64::from((r.y0 + r.y1) / 2.0),
+    )
+}
+
+#[test]
+fn load_renders_and_reports_outline() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    load(&mut harness, "# T\n\ntext");
+
+    let actions = drain_actions(&mut harness);
+    assert!(
+        actions.contains(&MarkdownWidgetAction::Changed(1)),
+        "expected Changed(1), got {actions:?}"
+    );
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        MarkdownWidgetAction::OutlineChanged(items)
+            if items.len() == 1 && items[0].level == 1 && items[0].id == "t"
+    )));
+
+    let img = harness.render();
+    assert!(
+        img.pixels().any(|p| p[0] < 200 && p[1] < 200 && p[2] < 200),
+        "rendered frame should contain dark (text) pixels"
+    );
+}
+
+#[test]
+fn drag_select_emits_selection_and_text() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    // "hello worlds": the drag ends on the last cell's start (offset 11)
+    // so the selection covers exactly "world" (6..11).
+    load(&mut harness, "hello worlds");
+
+    let r6 = probe(&mut harness, |c| c.rect_of(6).expect("rect of 6"));
+    let r11 = probe(&mut harness, |c| c.rect_of(11).expect("rect of 11"));
+    let (x6, y6) = center(r6);
+    let (x11, y11) = center(r11);
+
+    let state = |x: f64, y: f64| PointerState {
+        position: PhysicalPosition::new(x, y),
+        count: 1,
+        ..PointerState::default()
+    };
+    harness.process_pointer_event(PointerEvent::Down(PointerButtonEvent {
+        pointer: MOUSE,
+        button: Some(PointerButton::Primary),
+        state: state(x6, y6),
+    }));
+    harness.process_pointer_event(PointerEvent::Move(xilem::masonry::core::PointerUpdate {
+        pointer: MOUSE,
+        current: state(x11, y11),
+        coalesced: Vec::new(),
+        predicted: Vec::new(),
+    }));
+    harness.process_pointer_event(PointerEvent::Up(PointerButtonEvent {
+        pointer: MOUSE,
+        button: Some(PointerButton::Primary),
+        state: state(x11, y11),
+    }));
+
+    let actions = drain_actions(&mut harness);
+    assert!(
+        actions.contains(&MarkdownWidgetAction::SelectionChanged(Some(6..11))),
+        "expected SelectionChanged(Some(6..11)), got {actions:?}"
+    );
+    assert_eq!(probe(&mut harness, |c| c.selected_text()), "world");
+}
+
+#[test]
+fn ctrl_a_selects_all_and_ctrl_c_copies_text() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    load(&mut harness, "hello world");
+
+    let handled = key_down(
+        &mut harness,
+        MasonryKey::Character("a".into()),
+        Modifiers::CONTROL,
+    );
+    assert_eq!(handled, Handled::Yes);
+    let actions = drain_actions(&mut harness);
+    assert!(
+        actions.contains(&MarkdownWidgetAction::SelectionChanged(Some(0..11))),
+        "expected SelectionChanged(Some(0..11)), got {actions:?}"
+    );
+
+    let handled = key_down(
+        &mut harness,
+        MasonryKey::Character("c".into()),
+        Modifiers::CONTROL,
+    );
+    assert_eq!(handled, Handled::Yes);
+    assert_eq!(harness.clipboard_contents(), "hello world");
+}
+
+#[test]
+fn wheel_scrolls_in_logical_pixels() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    load(&mut harness, &large_markdown(200));
+
+    // Wheel down: winit passes negative physical y; the adapter negates
+    // and divides out the (1.0) scale — 120 logical px down.
+    let handled = wheel(
+        &mut harness,
+        ScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -120.0)),
+        Modifiers::empty(),
+    );
+    assert_eq!(handled, Handled::Yes);
+    assert_eq!(probe(&mut harness, |c| c.scroll_position()).1, 120.0);
+
+    // LineDelta: 20 px per notch, 3 notches down = 60 more.
+    let handled = wheel(
+        &mut harness,
+        ScrollDelta::LineDelta(0.0, -3.0),
+        Modifiers::empty(),
+    );
+    assert_eq!(handled, Handled::Yes);
+    assert_eq!(probe(&mut harness, |c| c.scroll_position()).1, 180.0);
+}
+
+#[test]
+fn link_click_routes_urls_and_scrolls_anchors() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    // Links first (visible at scroll 0), the anchor heading reachable, and
+    // enough content BELOW that scrolling to `## B` leaves the offset
+    // positive (a three-line doc clamps to 0).
+    let doc = format!(
+        "[a](#b)\n\n## B\n\n[u](http://x)\n\n{}",
+        large_markdown(30)
+    );
+    load(&mut harness, &doc);
+
+    // Click the external link: the adapter routes it to the host. The 'u'
+    // glyph's source offset (markers are not laid, so a marker offset has
+    // no rect).
+    let u_offset = doc.find("[u]").unwrap() + 1;
+    let ru = probe(&mut harness, move |c| {
+        c.rect_of(u_offset).expect("rect of u")
+    });
+    let (xu, yu) = center(ru);
+    click(&mut harness, xu, yu);
+    let actions = drain_actions(&mut harness);
+    assert!(
+        actions.contains(&MarkdownWidgetAction::LinkClick(
+            rmark_component::LinkTarget::Url("http://x".to_string())
+        )),
+        "expected LinkClick(Url), got {actions:?}"
+    );
+
+    // Click the anchor link: no host action; the component scrolls.
+    let ra = probe(&mut harness, |c| c.rect_of(1).expect("rect of a"));
+    let (xa, ya) = center(ra);
+    click(&mut harness, xa, ya);
+    let actions = drain_actions(&mut harness);
+    assert!(
+        !actions
+            .iter()
+            .any(|a| matches!(a, MarkdownWidgetAction::LinkClick(_))),
+        "anchor clicks must not surface as LinkClick, got {actions:?}"
+    );
+    assert!(probe(&mut harness, |c| c.scroll_position()).1 > 0.0);
+}
+
+#[test]
+fn needs_frame_drives_anim_until_idle_layout_completes() {
+    let config = MarkdownConfig {
+        progressive: Progressive::Idle,
+        ..MarkdownConfig::default()
+    };
+    let mut harness = create_harness(config);
+    load(&mut harness, &large_markdown(2000));
+    harness.render();
+    assert_eq!(
+        probe(&mut harness, |c| c.needs_frame()),
+        FrameNeed::At(rmark_component::Duration::ZERO),
+        "pending tail should ask for a timed frame"
+    );
+
+    let mut layout_completes = 0;
+    for _ in 0..200 {
+        for action in drain_actions(&mut harness) {
+            if matches!(action, MarkdownWidgetAction::LayoutComplete) {
+                layout_completes += 1;
+            }
+        }
+        if !probe(&mut harness, |c| c.layout().pending) {
+            break;
+        }
+        harness.render();
+    }
+    for action in drain_actions(&mut harness) {
+        if matches!(action, MarkdownWidgetAction::LayoutComplete) {
+            layout_completes += 1;
+        }
+    }
+    assert_eq!(layout_completes, 1, "the tail completion fires exactly once");
+    assert!(
+        !probe(&mut harness, |c| c.layout().pending),
+        "tail finished within the loop budget"
+    );
+    assert_eq!(probe(&mut harness, |c| c.needs_frame()), FrameNeed::None);
+}
+
+/// A genuine 2×2 red PNG (color type 2, RGB) — same bytes the unit tests
+/// use; the component decodes them in `provide_image`.
+const PNG_2X2: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0,
+    0, 0, 253, 212, 154, 115, 0, 0, 0, 19, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 159,
+    1, 140, 255, 51, 48, 0, 0, 31, 238, 3, 253, 53, 27, 0, 51, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+    66, 96, 130,
+];
+
+#[test]
+fn image_inbox_feeds_provide_image() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    let dir = std::env::temp_dir().join(format!("rmark-widget-img-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("p.png"), PNG_2X2).unwrap();
+
+    harness.edit_root_widget(|mut w| {
+        MarkdownWidget::set_image_base(&mut w, dir.clone());
+    });
+    load(&mut harness, "![a](p.png)"); // first paint lays the placeholder and requests
+    // A touch point drains the response into `provide_image` (masonry
+    // skips clean widgets, so a bare re-render would replay the cache).
+    probe(&mut harness, |c| c.revision());
+    harness.render(); // relayout with the intrinsic size
+
+    let width = probe(&mut harness, |c| {
+        c.layout()
+            .blocks
+            .iter()
+            .find_map(|b| match &b.content {
+                BlockContent::Image(image) => Some(image.rect.x1 - image.rect.x0),
+                _ => None,
+            })
+            .expect("image block laid")
+    });
+    assert_eq!(width, 2.0, "2×2 intrinsic fits under the content width");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn zero_size_harness_does_not_panic() {
+    // A 0×0 window (sidebar collapse moment): the widget must keep its
+    // previous viewport instead of feeding 0 to the kernel.
+    let harness = TestHarness::create_with_size(
+        default_property_set(),
+        MarkdownWidget::new(MarkdownConfig::default()).prepare(),
+        PhysicalSize::new(0, 0),
+    );
+    let mut harness = harness;
+    load(&mut harness, "# T\n\ntext");
+    harness.render();
+
+    // A normal-size rebuild then works as usual.
+    let mut normal = create_harness(MarkdownConfig::default());
+    load(&mut normal, "# T\n\ntext");
+    normal.render();
+    assert_eq!(probe(&mut normal, |c| c.revision()), 1);
+}
+
+#[test]
+fn click_is_handled_and_focus_follows() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    load(&mut harness, "hello world");
+    // Read-only adapter: editing stays off (spec §5.14 phase-1 face).
+    assert!(!probe(&mut harness, |c| c.is_editable()));
+
+    // Select everything, then a plain click collapses the selection.
+    key_down(
+        &mut harness,
+        MasonryKey::Character("a".into()),
+        Modifiers::CONTROL,
+    );
+    assert_eq!(
+        probe(&mut harness, |c| c.selection()),
+        Some(0..11),
+        "ctrl+a selected before the click"
+    );
+    let r0 = probe(&mut harness, |c| c.rect_of(0).expect("rect of 0"));
+    let (x, y) = center(r0);
+    let state = || PointerState {
+        position: PhysicalPosition::new(x, y),
+        count: 1,
+        ..PointerState::default()
+    };
+    let handled = harness.process_pointer_event(PointerEvent::Down(PointerButtonEvent {
+        pointer: MOUSE,
+        button: Some(PointerButton::Primary),
+        state: state(),
+    }));
+    assert_eq!(handled, Handled::Yes);
+    harness.process_pointer_event(PointerEvent::Up(PointerButtonEvent {
+        pointer: MOUSE,
+        button: Some(PointerButton::Primary),
+        state: state(),
+    }));
+    assert_eq!(
+        probe(&mut harness, |c| c.selection()),
+        None,
+        "a plain click clears the selection"
+    );
+}
+
+// The command-queue smoke: the queue type is host-facing, but a push/drain
+// round trip through the widget guards the API the Task 4 view will use.
+#[test]
+fn command_queue_drains_through_the_widget() {
+    let mut harness = create_harness(MarkdownConfig::default());
+    let q = queue();
+    q.lock().unwrap().push(MarkdownCommand::component(|c| {
+        c.load_source("# Q\n\ntext")
+    }));
+    run_command(&mut harness, &MarkdownCommand::Copy); // no selection: no-op
+    harness.edit_root_widget(|mut w| {
+        while let Some(cmd) = q.lock().unwrap().pop() {
+            MarkdownWidget::with_component(&mut w, &cmd);
+        }
+    });
+    assert_eq!(probe(&mut harness, |c| c.revision()), 1);
+}
