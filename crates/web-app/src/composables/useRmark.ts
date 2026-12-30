@@ -110,6 +110,15 @@ export function useRmark() {
       cpuFallback.value = inst.isCpuFallback();
       editable.value = true;
       format.value = inst.formatState();
+      // Debug surface for manual acceptance (Plan E Task 10 ⑤): the
+      // console can diff the source before/after host actions.
+      Object.assign(window, {
+        __rmark: {
+          source: () => inst.source(),
+          cursor: () => inst.cursor(),
+          formatState: () => inst.formatState(),
+        },
+      });
       whenReadyResolve?.();
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e);
