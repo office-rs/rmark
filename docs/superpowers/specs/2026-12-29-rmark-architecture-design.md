@@ -436,3 +436,17 @@ TS SDK 选项（`Rmark.init(el, opts)`）：`editable`、`mode`、`theme`、`fon
 | C-9 | wasm 体积基线：rword 本机构建产物 **9,687,331 B**（HEAD `49a45839`，2026-12-29 21:11，release-wasm profile，opt-level 2）；rmark 门 = full ≤ 该值、view ≤ full；`cargo xtask wasm-size` | §3 口径落成数字 |
 | C-10 | 已知限制：三条字体通道没有等宽字族，web 上代码块暂用正文字体渲染；后续可加 `@office-rs/fonts-notosansmono` 通道 | office-rs/fonts 现状 |
 | C-11 | `rmark-web-view` / `rmark-wasm-digest` 不进 native sweep（CI `--exclude`）；wasm 交叉 check 覆盖 layout / renderer / component / export / web-view / wasm-digest | rword 同款 |
+
+## 附录 D：原生适配线决议（2026-12-30，写 Plan C 时对照 rword xilem / gpui 两线源码核实后）
+
+| # | 决议 | 依据 |
+|---|---|---|
+| D-1 | **帧循环按需**：两条原生线都由 `MarkdownComponent::needs_frame()` 驱动——`Now`/`At` 时才 `request_anim_frame`（masonry）/ `request_animation_frame`（gpui），输入走 `request_paint_only` / `cx.notify`。rword 两线都是"聚焦时无条件 rAF"驱动光标闪烁；rmark 只读无闪烁 | spec §5.5 按需精神；rword gpui 线甚至从不调用 `needs_frame()` |
+| D-2 | **xilem 线渲染零胶水**：masonry 的 `Painter::replay(&imaging::record::Scene)` 直接重放 Scene；`PainterTarget` 把 `&mut Painter` 适配成 `RenderTarget`，`component.render(&mut target)` 一步完成布局 + 建 Scene + 上屏 | rword `WordWidget::paint` 同款；masonry 自带 imaging 重放 |
+| D-3 | **gpui 线自写 `PaintSink` 两半**（录制半 → `PaintCmd`，无窗口可单测；重放半 → `paint_quad/path/glyph/image`），照 rword `GpuiSink`；**faux bold 差异**：rmark renderer 用 `font_embolden` 而 rword 是双绘，gpui 的 `paint_glyph` 无加粗参数，sink 把非零 `font_embolden` 转为偏移双绘 | rword gpui spec §5.4 降级表 + rmark renderer 实现 |
+| D-4 | 缩放：内核 `scale_factor` 恒 1.0，masonry / gpui 以逻辑 px 工作并自行施加显示缩放；滚轮 `PixelDelta / ctx.scale_factor()`；gpui 窗口 scale 变化不改内核 | rword 两线同款（各有 `scale_factor_stays_one` 测试） |
+| D-5 | **只读适配器面**：`accepts_text_input = false`（不启动 IME 会话）、无剪贴板端口、无 zoom、无打印；Ctrl+C 写**纯文本**到平台剪贴板（masonry `set_clipboard` / gpui `ClipboardItem::new_string`）；`text/markdown` 风味与粘贴留给二期编辑 | 一期范围 |
+| D-6 | **图片**：宿主的 `ImageLoader` 同步读文件（相对宿主设定的 base 目录）推进共享收件箱 `Arc<Mutex<Vec<(url, Result<Vec<u8>, String>)>>>`；widget / element 在 `component.render()` 之后排水 `provide_image`，下一帧显示 | `request()` 在 `render()` 内被调用，拿不到 `&mut component` |
+| D-7 | 命令队列在 xilem adapter：`MarkdownCommand::{Component(Arc<dyn Fn(&mut MarkdownComponent) + Send + Sync>), Copy}`；gpui 线不用队列，宿主经 `GpuiMarkdownHandle` 直接 `entity.update(cx, ..)` | rword 两线同款（gpui spec A4） |
+| D-8 | CI：`rust.yml` 增 `adapter-lines` job（windows-latest：两线 `cargo check` + `cargo test`）；Linux sweep 排除 `rmark-gpui-view` / `rmark-gpui-app`（x11/wayland 系统库），xilem 两 crate 留在 sweep 内 | rword `rust.yml` 现状 |
+| D-9 | 宿主 GPU 预检：xilem-app 移植 rword `preflight_gpu`（拒绝 WARP 软件适配器，弹窗后退出）；gpui-app 依赖 gpui 自身的失败路径 | rword 同款 |
