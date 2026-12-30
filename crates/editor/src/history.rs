@@ -133,7 +133,9 @@ impl History {
     /// kind — and never leaves an open group behind; any record drops the
     /// redo stack. `kind`, `caret_after` and `now_ms` keep the `record`
     /// signature shape (a transform carries where its caret ended); they
-    /// carry no merge semantics here.
+    /// carry no merge semantics here. An empty `inverses` list (a no-op
+    /// transform) records nothing: `undo()` never pops an empty group, so
+    /// pushing one would wedge every older undo unit below it.
     pub fn record_group(
         &mut self,
         inverses: Vec<TextEdit>,
@@ -141,6 +143,9 @@ impl History {
         caret_after: usize,
         now_ms: u64,
     ) {
+        if inverses.is_empty() {
+            return;
+        }
         let _ = (kind, caret_after, now_ms);
         self.redo.clear();
         self.close_open();

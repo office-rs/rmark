@@ -178,6 +178,26 @@ fn record_group_is_one_undo_unit_and_never_merges() {
 }
 
 #[test]
+fn record_group_ignores_empty_inverse_lists() {
+    // a no-op transform (empty apply_edits result) must not push a wedge
+    // group: undo() never pops a group whose inverse is empty, so an empty
+    // record_group would hide every older unit below it forever
+    let mut h = History::new();
+    h.record(TextEdit::delete(0..1), GroupKind::Typing, 1, 0);
+    h.record_group(vec![], GroupKind::Transform, 1, 10);
+    // history is unchanged: the typing group is still the one to undo
+    assert!(h.can_undo());
+    assert_eq!(h.undo().unwrap(), vec![TextEdit::delete(0..1)]);
+    assert!(!h.can_undo());
+    // and on a fresh history an empty record_group must not make undo
+    // possible at all
+    let mut h = History::new();
+    h.record_group(vec![], GroupKind::Transform, 0, 0);
+    assert!(!h.can_undo());
+    assert!(h.undo().is_none());
+}
+
+#[test]
 fn new_edit_after_undo_drops_redo() {
     let mut h = History::new();
     h.record(TextEdit::delete(0..1), GroupKind::Typing, 1, 0);
