@@ -78,31 +78,31 @@ impl MarkdownComponent {
         let hit = self.hit_test(x, y);
         match hit {
             Some(hit) => {
-                if !modifiers.shift {
-                    self.set_selection(None);
+                // Double click: the whole visible cluster.
+                let cluster = if click_count >= 2 {
+                    self.visible_cluster_at(hit.source_offset)
+                } else {
+                    None
+                };
+                // The editing caret moves BEFORE the selection write: the
+                // format report rides `set_selection` and must carry the
+                // caret the click moved to (a fire before `sync_caret`
+                // delivers the pre-click state — the host mirror goes
+                // stale, e.g. table buttons keyed on `in_table`).
+                #[cfg(feature = "editing")]
+                if let Some(range) = &cluster {
+                    crate::editing::sync_caret(self, Some(range.start), range.end);
+                } else if click_count < 2 && !modifiers.shift {
+                    crate::editing::sync_caret(self, None, hit.source_offset);
+                }
+                match (&cluster, modifiers.shift) {
+                    (Some(range), _) => self.set_selection(Some(range.clone())),
+                    (None, false) => self.set_selection(None),
+                    (None, true) => {}
                 }
                 self.drag_anchor = Some(hit.source_offset);
                 self.dragging = true;
                 self.pressed_link = hit.link.clone();
-                if click_count >= 2 {
-                    // Double click: the whole visible cluster.
-                    if let Some(range) = self.visible_cluster_at(hit.source_offset) {
-                        self.set_selection(Some(range.clone()));
-                        // The caret rides the selection head while editing
-                        // (a stale EditState caret would type at the old
-                        // position).
-                        #[cfg(feature = "editing")]
-                        crate::editing::sync_caret(self, Some(range.start), range.end);
-                    }
-                } else if modifiers.shift {
-                    // Shift+click extends from the anchor; keep the
-                    // existing selection as-is (Plan A face).
-                } else {
-                    // Plain click collapses onto the hit — the caret moves
-                    // with it.
-                    #[cfg(feature = "editing")]
-                    crate::editing::sync_caret(self, None, hit.source_offset);
-                }
                 #[cfg(feature = "editing")]
                 self.fire_caret_change();
             }
@@ -156,10 +156,12 @@ impl MarkdownComponent {
                     if let Some(anchor) = self.drag_anchor {
                         let selection =
                             anchor.min(hit.source_offset)..anchor.max(hit.source_offset);
-                        self.set_selection(Some(selection));
-                        // The drag head is the editing caret.
+                        // The drag head (the editing caret) syncs before the
+                        // selection write, so the format report riding
+                        // `set_selection` carries the new caret.
                         #[cfg(feature = "editing")]
                         crate::editing::sync_caret(self, Some(anchor), hit.source_offset);
+                        self.set_selection(Some(selection));
                     }
                 }
             }

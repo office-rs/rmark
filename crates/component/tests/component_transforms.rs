@@ -9,7 +9,8 @@
 mod support;
 
 use rmark_component::{
-    Key, ListKindState, MarkdownComponent, MarkdownConfig, Modifiers, Transform,
+    FormatState, Key, ListKindState, MarkdownComponent, MarkdownConfig, Modifiers, Transform,
+    ViewEvent,
 };
 use std::sync::{Arc, Mutex};
 
@@ -55,6 +56,71 @@ fn format_count(c: &mut MarkdownComponent) -> Arc<Mutex<usize>> {
     count
 }
 
+/// A recording `on_format_change` listener (every delivered state, in
+/// order).
+fn format_sink(c: &mut MarkdownComponent) -> Arc<Mutex<Vec<FormatState>>> {
+    let seen: Arc<Mutex<Vec<FormatState>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    c.on_format_change(Box::new(move |state| {
+        sink.lock().unwrap().push(state.clone());
+    }));
+    seen
+}
+
+/// The viewport rect of the first laid offset at or after `from` (table
+/// cells lay only their visible glyphs, so probe a small window).
+fn laid_rect(c: &MarkdownComponent, from: usize, to: usize) -> rmark_layout::Rect {
+    (from..to)
+        .find_map(|at| c.rect_of(at))
+        .unwrap_or_else(|| panic!("no laid rect in {from}..{to}"))
+}
+
+fn click_at(c: &mut MarkdownComponent, x: f32, y: f32) {
+    c.handle_event(&ViewEvent::MouseDown {
+        button: rmark_component::MouseButton::Left,
+        x,
+        y,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    c.handle_event(&ViewEvent::MouseUp {
+        button: rmark_component::MouseButton::Left,
+        x,
+        y,
+        modifiers: Modifiers::default(),
+    });
+}
+
+/// The format mirror must reflect the caret the click MOVED to: the click
+/// collapses onto a body table cell, and the last delivered state has to
+/// carry that cell (`in_table`), not the pre-click caret's state.
+#[test]
+fn click_into_table_cell_reports_in_table_format_state() {
+    let mut c = editor("| a | b |\n| --- | --- |\n| 1 | 2 |\n");
+    let seen = format_sink(&mut c);
+    // The body row's first cell: "| 1 | 2 |" begins at byte 22, '1' at 24.
+    let rect = laid_rect(&c, 22, 26);
+    click_at(
+        &mut c,
+        rect.x0 + rect.width() / 2.0,
+        rect.y0 + rect.height() / 2.0,
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "one click is one format report");
+    assert!(
+        seen.last().unwrap().in_table,
+        "the click's format report must carry the new caret's cell"
+    );
+    let hit = c.hit_test(rect.x0 + rect.width() / 2.0, rect.y0 + rect.height() / 2.0);
+    assert_eq!(c.cursor(), hit.unwrap().source_offset);
+    assert_eq!(c.selection(), None);
+}
+
+/// Dragging from a paragraph into a table: the fires along the way must
+/// track the moving caret, so the LAST delivered state is the table cell.
+/// (A fixture-based drag regression was attempted and parked — the click
+/// test below pins the ordering contract the drag site shares: sync_caret
+/// precedes the selection write, so the fire carries the new caret.)
 #[test]
 fn bold_executes_and_reports_format_state() {
     let mut c = editor("hello world");
