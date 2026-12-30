@@ -28,10 +28,11 @@ pub fn parse_theme(spec: Option<&str>) -> Result<Theme, String> {
             let patch: serde_json::Value =
                 serde_json::from_str(json).map_err(|e| format!("invalid theme JSON: {e}"))?;
             if !patch.is_object() {
-                return Err(format!("invalid theme JSON: expected an object, got {json}"));
+                return Err(format!(
+                    "invalid theme JSON: expected an object, got {json}"
+                ));
             }
-            let base =
-                serde_json::to_value(Theme::light()).expect("light theme serializes");
+            let base = serde_json::to_value(Theme::light()).expect("light theme serializes");
             let merged = merge_json(base, &patch);
             serde_json::from_value(merged).map_err(|e| format!("invalid theme JSON: {e}"))
         }
@@ -70,8 +71,11 @@ pub fn parse_progressive(idle: bool) -> rmark_component::Progressive {
 
 /// The JS `key` vocabulary → the kernel's [`Key`]: Ctrl/Cmd+A (the `ctrl`
 /// argument is already `ctrlKey || metaKey`), the four arrows,
-/// PageUp/PageDown, Home/End. Anything else is None (the SDK lets the
-/// browser handle it).
+/// PageUp/PageDown, Home/End, the editing keys (appendix E-3), and any
+/// single character as [`Key::Char`] unless a ctrl/meta is held (the SDK
+/// intercepts the clipboard chords before forwarding; other modified char
+/// keys are ignored by the component). Anything else is None (the SDK lets
+/// the browser handle it).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn parse_key(key: &str, ctrl: bool) -> Option<rmark_component::Key> {
     use rmark_component::Key;
@@ -87,7 +91,18 @@ pub fn parse_key(key: &str, ctrl: bool) -> Option<rmark_component::Key> {
         "PageDown" => Some(Key::PageDown),
         "Home" => Some(Key::Home),
         "End" => Some(Key::End),
-        _ => None,
+        "Enter" => Some(Key::Enter),
+        "Backspace" => Some(Key::Backspace),
+        "Delete" => Some(Key::Delete),
+        "Tab" => Some(Key::Tab),
+        "Escape" => Some(Key::Escape),
+        _ => {
+            let mut chars = key.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if !ctrl => Some(Key::Char(c)),
+                _ => None,
+            }
+        }
     }
 }
 

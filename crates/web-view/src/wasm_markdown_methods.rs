@@ -6,7 +6,6 @@
 //! of the key/pointer handlers is the JS `ctrlKey || metaKey` (rmark's
 //! kernel `Modifiers` has no meta field — Cmd+A on macOS must select).
 
-
 #[cfg(target_arch = "wasm32")]
 use crate::options;
 #[cfg(target_arch = "wasm32")]
@@ -165,7 +164,9 @@ impl WasmMarkdown {
     /// The code block body at this offset (for host copy buttons).
     #[wasm_bindgen(js_name = codeBlockSourceAt)]
     pub fn code_block_source_at(&self, offset: usize) -> Option<String> {
-        self.component.code_block_source_at(offset).map(str::to_string)
+        self.component
+            .code_block_source_at(offset)
+            .map(str::to_string)
     }
 
     /// Current selection: `[start, end]` or null.
@@ -231,7 +232,8 @@ impl WasmMarkdown {
     pub fn set_theme(&mut self, spec: &str) -> Result<(), JsValue> {
         let theme = options::parse_theme(Some(spec)).map_err(|e| JsValue::from_str(&e))?;
         let c = theme.colors.bg;
-        self.target.set_base_color(peniko::Color::from_rgba8(c.r, c.g, c.b, c.a));
+        self.target
+            .set_base_color(peniko::Color::from_rgba8(c.r, c.g, c.b, c.a));
         self.component.set_theme(theme);
         Ok(())
     }
@@ -304,10 +306,8 @@ impl WasmMarkdown {
     /// Wheel scroll (CSS px deltas; the SDK converts wheel units).
     #[wasm_bindgen(js_name = handleMouseScroll)]
     pub fn handle_mouse_scroll(&mut self, delta_x: f32, delta_y: f32) -> Result<(), JsValue> {
-        self.component.handle_event(&rmark_component::ViewEvent::MouseScroll {
-            delta_x,
-            delta_y,
-        });
+        self.component
+            .handle_event(&rmark_component::ViewEvent::MouseScroll { delta_x, delta_y });
         Ok(())
     }
 
@@ -368,5 +368,131 @@ impl WasmMarkdown {
             slice_id,
             display_name.as_deref(),
         ))
+    }
+}
+
+/// The editing surface (spec §5.12 + §5.14, appendix E): only in the full
+/// build — the `/view` SDK build (`--no-default-features`) drops this
+/// whole block, and `setEditable` with it.
+#[cfg(target_arch = "wasm32")]
+#[cfg(feature = "editing")]
+#[wasm_bindgen]
+impl WasmMarkdown {
+    /// Turn editing on/off; on switches to source mode. False without the
+    /// feature is impossible here — the method only exists with it.
+    #[wasm_bindgen(js_name = setEditable)]
+    pub fn set_editable(&mut self, editable: bool) -> bool {
+        self.component.set_editable(editable)
+    }
+
+    #[wasm_bindgen(js_name = undo)]
+    pub fn undo(&mut self) -> bool {
+        self.component.undo()
+    }
+
+    #[wasm_bindgen(js_name = redo)]
+    pub fn redo(&mut self) -> bool {
+        self.component.redo()
+    }
+
+    #[wasm_bindgen(js_name = canUndo)]
+    pub fn can_undo(&self) -> bool {
+        self.component.can_undo()
+    }
+
+    #[wasm_bindgen(js_name = canRedo)]
+    pub fn can_redo(&self) -> bool {
+        self.component.can_redo()
+    }
+
+    /// The caret (selection head), a source byte offset.
+    #[wasm_bindgen(js_name = cursor)]
+    pub fn cursor(&self) -> usize {
+        self.component.cursor()
+    }
+
+    #[wasm_bindgen(js_name = setCursor)]
+    pub fn set_cursor(&mut self, pos: usize) {
+        self.component.set_cursor(pos);
+    }
+
+    #[wasm_bindgen(js_name = select)]
+    pub fn select(&mut self, anchor: usize, head: usize) {
+        self.component.select(anchor, head);
+    }
+
+    /// Replace the source wholesale: history cleared, marked clean, caret
+    /// to zero.
+    #[wasm_bindgen(js_name = reload)]
+    pub fn reload(&mut self, text: &str) {
+        self.component.reload(text);
+    }
+
+    #[wasm_bindgen(js_name = isDirty)]
+    pub fn is_dirty(&self) -> bool {
+        self.component.is_dirty()
+    }
+
+    #[wasm_bindgen(js_name = markSaved)]
+    pub fn mark_saved(&mut self) {
+        self.component.mark_saved();
+    }
+
+    /// The caret rectangle (viewport CSS px) or `null`.
+    #[wasm_bindgen(js_name = caretRect)]
+    pub fn caret_rect(&self) -> Result<JsValue, JsValue> {
+        let payload = options::rect_json(self.component.caret_rect());
+        js_sys::JSON::parse(&payload)
+    }
+
+    /// Whether an IME composition is live (the SDK gates key forwarding).
+    #[wasm_bindgen(js_name = isComposing)]
+    pub fn is_composing(&self) -> bool {
+        self.composing
+    }
+
+    /// IME composition update; an empty text cancels. The source is never
+    /// touched during composition (appendix E-5/E-7).
+    #[wasm_bindgen(js_name = handleImePreedit)]
+    pub fn handle_ime_preedit(
+        &mut self,
+        text: &str,
+        cursor_start: Option<u32>,
+        cursor_end: Option<u32>,
+    ) -> Result<(), JsValue> {
+        let cursor = match (cursor_start, cursor_end) {
+            (Some(start), Some(end)) => Some((start as usize, end as usize)),
+            (Some(start), None) => Some((start as usize, start as usize)),
+            _ => None,
+        };
+        self.component
+            .handle_event(&rmark_component::ViewEvent::ImePreedit {
+                text: text.to_owned(),
+                cursor,
+            });
+        self.composing = !text.is_empty();
+        Ok(())
+    }
+
+    /// IME commit: the text lands exactly once.
+    #[wasm_bindgen(js_name = handleImeCommit)]
+    pub fn handle_ime_commit(&mut self, text: &str) -> Result<(), JsValue> {
+        self.component
+            .handle_event(&rmark_component::ViewEvent::ImeCommit {
+                text: text.to_owned(),
+            });
+        self.composing = false;
+        Ok(())
+    }
+
+    /// Plain-text paste; line endings normalize to the document's dominant
+    /// style.
+    #[wasm_bindgen(js_name = handlePaste)]
+    pub fn handle_paste(&mut self, text: &str) -> Result<(), JsValue> {
+        self.component
+            .handle_event(&rmark_component::ViewEvent::Paste {
+                text: text.to_owned(),
+            });
+        Ok(())
     }
 }

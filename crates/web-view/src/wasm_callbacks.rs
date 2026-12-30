@@ -18,7 +18,7 @@ use rmark_component::{ImageState, LinkTarget, OutlineItem, PointerCursor};
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) type Slot = Rc<RefCell<Option<js_sys::Function>>>;
 
-/// The seven kernel callbacks a host can observe.
+/// The eight kernel callbacks a host can observe.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 #[derive(Default, Clone)]
 pub(crate) struct JsCallbacks {
@@ -29,6 +29,7 @@ pub(crate) struct JsCallbacks {
     pub on_image_state_change: Slot,
     pub on_layout_complete: Slot,
     pub on_pointer_cursor: Slot,
+    pub on_caret_change: Slot,
 }
 
 /// `on_change` payload: the new source revision (a JSON number).
@@ -67,12 +68,14 @@ pub fn selection_json(sel: Option<std::ops::Range<usize>>) -> String {
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn link_target_json(target: &LinkTarget) -> String {
     match target {
-        LinkTarget::Url(url) => serde_json::to_string(&LinkUrlWire { kind: "url", url })
-            .expect("link wire serializes"),
-        LinkTarget::Anchor(slug) => {
-            serde_json::to_string(&LinkAnchorWire { kind: "anchor", slug })
-                .expect("link wire serializes")
+        LinkTarget::Url(url) => {
+            serde_json::to_string(&LinkUrlWire { kind: "url", url }).expect("link wire serializes")
         }
+        LinkTarget::Anchor(slug) => serde_json::to_string(&LinkAnchorWire {
+            kind: "anchor",
+            slug,
+        })
+        .expect("link wire serializes"),
         LinkTarget::Footnote(number) => serde_json::to_string(&LinkFootnoteWire {
             kind: "footnote",
             number: *number,
@@ -85,11 +88,21 @@ pub fn link_target_json(target: &LinkTarget) -> String {
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn image_state_json(url: &str, state: &ImageState) -> String {
     let wire = match state {
-        ImageState::Pending => ImageStateWire { url, state: "pending", error: None },
-        ImageState::Ready => ImageStateWire { url, state: "ready", error: None },
-        ImageState::Failed(err) => {
-            ImageStateWire { url, state: "failed", error: Some(err.as_str()) }
-        }
+        ImageState::Pending => ImageStateWire {
+            url,
+            state: "pending",
+            error: None,
+        },
+        ImageState::Ready => ImageStateWire {
+            url,
+            state: "ready",
+            error: None,
+        },
+        ImageState::Failed(err) => ImageStateWire {
+            url,
+            state: "failed",
+            error: Some(err.as_str()),
+        },
     };
     serde_json::to_string(&wire).expect("image state wire serializes")
 }
@@ -161,8 +174,8 @@ impl super::wasm_markdown::WasmMarkdown {
     // non-Send, so these closures capture the Rc slots directly (no
     // Arc) — the same shape rword's bridge uses.
     pub(crate) fn setup_bridge_callbacks(&mut self) {
-        use rmark_doc::Source;
         use rmark_component::{ImageState, LinkTarget, OutlineItem, PointerCursor};
+        use rmark_doc::Source;
         use wasm_bindgen::JsValue;
 
         let fire_json = |slot: &Slot, payload: String| {
@@ -189,18 +202,16 @@ impl super::wasm_markdown::WasmMarkdown {
         }));
 
         let on_outline_change_js = self.callbacks.on_outline_change.clone();
-        self.component.on_outline_change(Box::new(
-            move |items: &[OutlineItem]| {
+        self.component
+            .on_outline_change(Box::new(move |items: &[OutlineItem]| {
                 fire_json(&on_outline_change_js, outline_json(items));
-            },
-        ));
+            }));
 
         let on_selection_change_js = self.callbacks.on_selection_change.clone();
-        self.component.on_selection_change(Box::new(
-            move |sel: Option<std::ops::Range<usize>>| {
+        self.component
+            .on_selection_change(Box::new(move |sel: Option<std::ops::Range<usize>>| {
                 fire_json(&on_selection_change_js, selection_json(sel));
-            },
-        ));
+            }));
 
         let on_link_click_js = self.callbacks.on_link_click.clone();
         self.component
@@ -209,11 +220,10 @@ impl super::wasm_markdown::WasmMarkdown {
             }));
 
         let on_image_state_change_js = self.callbacks.on_image_state_change.clone();
-        self.component.on_image_state_change(Box::new(
-            move |url: &str, state: &ImageState| {
+        self.component
+            .on_image_state_change(Box::new(move |url: &str, state: &ImageState| {
                 fire_json(&on_image_state_change_js, image_state_json(url, state));
-            },
-        ));
+            }));
 
         // No payload: the SDK defers to a MACROtask — a microtask deferral
         // is not enough here (the microtask queue can drain inside the
@@ -235,6 +245,12 @@ impl super::wasm_markdown::WasmMarkdown {
                         &JsValue::from_str(pointer_cursor_str(cursor)),
                     );
                 }
+            }));
+
+        let on_caret_change_js = self.callbacks.on_caret_change.clone();
+        self.component
+            .on_caret_change(Box::new(move |rect: Option<rmark_layout::Rect>| {
+                fire_json(&on_caret_change_js, crate::options::rect_json(rect));
             }));
     }
 }

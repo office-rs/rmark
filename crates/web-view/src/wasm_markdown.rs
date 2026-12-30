@@ -5,9 +5,9 @@
 #[cfg(target_arch = "wasm32")]
 use rmark_component::{FrameNeed, MarkdownComponent, MarkdownConfig};
 #[cfg(target_arch = "wasm32")]
-use rmark_parser::ParseOptions;
-#[cfg(target_arch = "wasm32")]
 use rmark_layout::LayoutOptions;
+#[cfg(target_arch = "wasm32")]
+use rmark_parser::ParseOptions;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -29,6 +29,12 @@ pub struct WasmMarkdown {
     pub(crate) scale: f32,
     pub(crate) css_size: (f32, f32),
     pub(crate) callbacks: JsCallbacks,
+    /// Whether an IME composition is live (appendix E-7): tracked from the
+    /// `handleImePreedit` / `handleImeCommit` call flow (the kernel keeps
+    /// its preedit private); the SDK reads `isComposing` to gate key
+    /// forwarding.
+    #[cfg(feature = "editing")]
+    pub(crate) composing: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -39,6 +45,10 @@ impl WasmMarkdown {
     /// immediately, >0 = ms until the next needed frame, -1.0 = suspend
     /// until an external event kicks the loop.
     pub fn render_frame(&mut self) -> Result<f64, JsValue> {
+        // The caret blink rides the frame loop (appendix E-4): the `At(ms)`
+        // return below is the next flip.
+        #[cfg(feature = "editing")]
+        self.component.tick_blink();
         self.component.render(&mut self.target);
         Ok(match self.component.needs_frame() {
             FrameNeed::Now => 0.0,
@@ -122,6 +132,15 @@ impl WasmMarkdown {
     pub fn set_on_pointer_cursor(&mut self, callback: Option<js_sys::Function>) {
         *self.callbacks.on_pointer_cursor.borrow_mut() = callback;
     }
+
+    /// Caret rectangle reports (viewport CSS px; `{x,y,width,height}` or
+    /// `null`). Not feature-gated: a read-only host sees `null` until
+    /// editing turns on. Blink never fires it; the SDK repositions the IME
+    /// layer per frame instead.
+    #[wasm_bindgen(js_name = setOnCaretChange)]
+    pub fn set_on_caret_change(&mut self, callback: Option<js_sys::Function>) {
+        *self.callbacks.on_caret_change.borrow_mut() = callback;
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -142,8 +161,7 @@ impl WasmMarkdown {
         show_html_blocks: bool,
         target: ProductionTarget,
     ) -> Result<Self, JsValue> {
-        let theme =
-            options::parse_theme(theme).map_err(|e| JsValue::from_str(&e))?;
+        let theme = options::parse_theme(theme).map_err(|e| JsValue::from_str(&e))?;
         let layout = LayoutOptions {
             show_frontmatter,
             show_html_blocks,
@@ -168,6 +186,8 @@ impl WasmMarkdown {
             scale: scale_factor,
             css_size: (width, height),
             callbacks: JsCallbacks::default(),
+            #[cfg(feature = "editing")]
+            composing: false,
         };
         md.setup_bridge_callbacks();
         Ok(md)
