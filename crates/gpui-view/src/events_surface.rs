@@ -18,11 +18,17 @@ pub enum MarkdownGpuiEvent {
     SelectionChanged(Option<Range<usize>>),
     /// An external link was clicked — the host opens it.
     LinkClick(LinkTarget),
-    ImageStateChanged { url: String, state: ImageState },
+    ImageStateChanged {
+        url: String,
+        state: ImageState,
+    },
     /// The progressive layout tail finished.
     LayoutComplete,
     /// The pointer cursor changed (hover link etc.).
     PointerCursorChanged(PointerCursor),
+    /// The caret rectangle moved (viewport coordinates; `None` while
+    /// hidden). Blinking never fires it.
+    CaretChanged(Option<rmark_component::LayoutRect>),
 }
 
 /// The shared callback → paint drain queue.
@@ -91,8 +97,13 @@ pub fn install_surface_callbacks(component: &mut MarkdownComponent, queue: Arc<E
         Box::new(move || queue.push(MarkdownGpuiEvent::LayoutComplete))
     });
     component.on_pointer_cursor({
+        let queue = queue.clone();
         Box::new(move |cursor: PointerCursor| {
             queue.push(MarkdownGpuiEvent::PointerCursorChanged(cursor));
         })
+    });
+    component.on_caret_change({
+        let queue = queue.clone();
+        Box::new(move |rect| queue.push(MarkdownGpuiEvent::CaretChanged(rect)))
     });
 }

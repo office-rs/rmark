@@ -10,10 +10,13 @@
 //! - Ctrl/platform+wheel is the platform zoom gesture: the read-only view
 //!   has no zoom (appendix D-5), so it resolves to nothing.
 
-use gpui::{KeyDownEvent, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton,
-           ScrollDelta, ScrollEvent};
-use rmark_component::{Key, Modifiers as KernelModifiers, MouseButton as KernelMouseButton,
-                      ViewEvent};
+use gpui::{
+    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ScrollDelta, ScrollEvent,
+};
+use rmark_component::{
+    Key, Modifiers as KernelModifiers, MouseButton as KernelMouseButton, ViewEvent,
+};
 
 pub const SCROLL_LINE_PX: f32 = 20.0;
 pub const GPUI_LINES_PER_NOTCH: f32 = 3.0;
@@ -29,8 +32,10 @@ pub fn modifiers_from(m: &Modifiers) -> KernelModifiers {
     }
 }
 
-/// Map a gpui keystroke name to the read-only `Key` subset; `None` for
-/// everything else (read-only adapters forward no character keys).
+/// Map a gpui keystroke name to the `Key` vocabulary: the read-only
+/// navigation subset plus the editing keys (appendix E-3). Bare printable
+/// characters are NOT mapped here — the input-handler channel owns them
+/// (rword review C1); `None` for everything else.
 pub fn map_key(key: &str) -> Option<Key> {
     match key.to_lowercase().as_str() {
         "arrowleft" | "left" => Some(Key::Left),
@@ -41,6 +46,11 @@ pub fn map_key(key: &str) -> Option<Key> {
         "end" => Some(Key::End),
         "pageup" => Some(Key::PageUp),
         "pagedown" => Some(Key::PageDown),
+        "enter" | "return" => Some(Key::Enter),
+        "backspace" => Some(Key::Backspace),
+        "delete" | "del" => Some(Key::Delete),
+        "tab" => Some(Key::Tab),
+        "escape" | "esc" => Some(Key::Escape),
         _ => None,
     }
 }
