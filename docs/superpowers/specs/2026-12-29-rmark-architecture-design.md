@@ -468,3 +468,18 @@ Phase 2 拆三份：**Plan D** 编辑内核 + 源码模式可编辑（三条适�
 | E-9 | `editing` feature 贯通：`rmark-component/editing = ["dep:rmark-editor"]`，三条适配线各自转发 feature；SDK `/view` 构建（`--no-default-features`）天然不含编辑；`RmarkEditor` 类型只在完整入口出现；无 feature 时 `set_editable(true)` 仍返回 false | §5.14 |
 | E-10 | 编辑后保持插入符可见：每次编辑 / 光标运动后 `scroll_y` 钳到让插入符矩形落在视口内（上下各留 40 px）；Shift + 方向 / Home / End 扩展选区；Ctrl + Left/Right 按词（ASCII 空白边界）移动 | 常规编辑器行为 |
 | E-11 | 每击键管线 = `String::replace_range` → 重建行索引 → 全量重解析（毫秒级）→ 源码模式按行块缓存重排版 → 只重画。spec §6.2 的"击键到上屏 ≤ 16 ms（1 MB）"在本 plan 用 bench 钉 | §5.4 块缓存；§6.2 |
+
+## 附录 F：Phase 2 结构化变换与渲染模式编辑决议（2026-12-30，写 Plan E 时对照 Plan D 落地后的编辑管线核实后）
+
+| # | 决议 | 依据 |
+|---|---|---|
+| F-1 | **变换库在 `rmark-editor::transforms`**：纯函数 `(doc: &Document, text: &str, target, args) -> Vec<TextEdit>`，针对**当前文本**计算；`rmark-editor` 为此新增对 `rmark-doc` 的依赖（第 5 层依赖第 1 层，合规）。组件按 `range.start` **降序**依次施加（后面的编辑不影响前面的偏移），反向编辑作为**一个** undo 组记录（`GroupKind::Transform`，永不合并） | §5.12 "结构化操作 = 源码变换"；§4.4 最小写入 |
+| F-2 | **最小写入规则（每个变换的精确语义）**：加粗 = 包 `**`（段落内既有 `__` 则用 `__`）；选区整个落在同一 Strong 内 = 去掉那两个定界串；代码 = 反引号串长 = 选区内最长反引号串 + 1（首尾为反引号时补空格）；链接 = `[选区](url "title")`，空选区 → `[](url)` 光标在括号内；标题 = 只替换块首行的 `#` 串（setext 标题改成 ATX 并删下划线行——"编辑了的块可重写"）；列表 = 前缀 `- `/`1. `/`- [ ] `（紧邻同类列表则沿用其 marker 与起始编号），续行按 marker 宽度缩进，取消 = 去掉各行前缀；引用 = 每行加 `> `，取消 = 去掉；代码块 = 用围栏包住目标（围栏长 = 内容最长反引号串 + 1，≥3）+ 语言标注；分隔线 / 图片 = 在块边界 / 光标处插入；表格 = 新建 `\| a \| b \|` 骨架，加行 = 追加一行空单元，加列 = 每行追加一个单元（含分隔行），删行 / 删列 = 删该行 / 该列单元——**从不重排对齐** | §4.4 "编辑 = 最小写入，格式化 = 显式命令"（格式化在 Plan F） |
+| F-3 | **块级编辑语义**（Enter / Backspace / Delete / Tab 在块边界）：Enter 在列表项内 = 新建同 marker 项（有序则编号 +1）、在引用内 = `> ` 续行、在代码块内 = 裸换行、在段落内 = 新段落；Shift+Enter = 软换行；空列表项上 Enter = 退出列表；块首可见偏移上 Backspace / 块尾 Delete = **与前/后块合并**（删除分隔空行与对方块的前缀：marker / 缩进 / `>` / `#`）；列表项内 Tab / Shift+Tab = 缩进 / 反缩进 marker 宽度（深度 0 反缩进 = 去掉 marker 变段落） | Typora / Obsidian 的用户预期 |
+| F-4 | **三种模式的排版策略**：`Rendered`（按树排；可编辑时即所见即所得）、`Source`（按行排；Plan D）、新增 `LivePreview`（按树排，但**焦点块**——光标 / 选区起点所在的顶层块——按源码行排）。焦点经 `LayoutOptions.focus: Option<Range<usize>>` 传入，块缓存键带 `is_focus` 标签；焦点在块间移动只重排两个块 | §5.4 "模式是一排版策略"；Typora 形态 |
+| F-5 | **渲染模式下编辑只落在可见偏移**：左右移动到块内下一个 / 上一个可见边界（`visible_ranges`），到块边则进入相邻块最近的可见边；Home/End = 所在视觉行的首 / 末可见偏移；Backspace/Delete 删除前 / 后一个可见簇，**绝不吞标记符**；在标记符处输入吸附到最近可见边界。`hit_test` 本来就只返回可见 cell 的偏移 | 所见即所得的基本契约 |
+| F-6 | `set_editable(true)` **不再强制切到源码模式**（Plan D 的 E-2 约束解除）：三种模式都可编辑；模式由宿主显式选择（SDK `mode` 选项 / 命令）。`apply` 在 `Rendered` 且不可编辑时仍拒绝 | 三模式齐备 |
+| F-7 | 工具栏需要**格式状态**：组件新增 `FormatState { bold, italic, strike, code, link, heading, list, task, quote, code_block, in_table }`，光标 / 选区变化时 `on_format_change` 回调；三条适配线各自转发为动作 / 事件 / 回调 | rword `FormatState` / `on_format_change` 同款 |
+| F-8 | 变换正确性用**表驱动测试**钉死：夹具文本 + 选区 → 精确的结果文本（字符串相等）+ "目标块之外的每个字节不变"性质；每个变换至少一例沿用已有风格（marker / 缩进 / tight）、一例嵌套 | §2 反目标："保存后用户没碰的字节变了" |
+| F-9 | 黄金摘要增加 `live-preview` 行（焦点 = 每个夹具首个段落的偏移 0）；`Rendered` / `Source` 基线不变 | §6.1 |
+| F-10 | 显式格式化（表格对齐、列表 marker 统一）与 HTML → markdown 粘贴留在 Plan F；Plan E 不碰 | 范围 |
