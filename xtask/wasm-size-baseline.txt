@@ -5,5 +5,5 @@
 # Scope: raw .wasm bytes only — fonts and the font-runtime JS package are
 # separate assets and never counted. The `full` / `view` lines below are
 # recorded from a clean release-wasm build of rmark (see Plan B Task 10).
-full 6057816
-view 6057816
+full 6084607
+view 6076629

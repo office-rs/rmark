@@ -49,11 +49,13 @@ phase 2.
 ```bash
 cargo test -j 2 --workspace      # -j 2 on this machine (link.exe 1102 above that)
 cargo test -p rmark-layout       # crate-scoped
+cargo test -p rmark-editor       # editing kernel (layer 5, std-only)
+cargo test -p rmark-component --no-default-features   # editing feature OFF must compile (Plan A contract)
 cargo test -p rmark-xilem-view -p rmark-gpui-view   # native adapter lines
 cargo run -p rmark-xilem-app     # xilem reference host (GUI)
 cargo run -p rmark-gpui-app      # gpui reference host (GUI, Windows-only build)
 cargo clippy --no-deps           # lint target crates, not deps
-cargo bench -p rmark-parser -p rmark-layout   # criterion benches; baseline docs/design/perf-baseline.md
+cargo bench -p rmark-parser -p rmark-layout -p rmark-component   # criterion benches; baseline docs/design/perf-baseline.md
 cargo xtask layers               # layer rule (table in xtask/src/layers.rs)
 cargo xtask ratchet              # size/in-file-test/clippy stock may only shrink
 cargo xtask ratchet --update     # re-baseline after a deliberate shrink
@@ -103,7 +105,8 @@ Read the matching file BEFORE working in an area:
 | Web adapter internals (contracts) | crates/web-view/AGENTS.md |
 | Native adapter lines (xilem/gpui) design | docs/design/03-native-adapters.md |
 | Native adapter internals (contracts) | crates/gpui-view/AGENTS.md |
-| Next work | Plans A+B+C are DONE and merged; next: Plan C follow-ups (host acceptance items), phase-2 editing, plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
+| Editing kernel (Plan D) design | docs/design/04-editing-kernel.md |
+| Next work | Plans A–D are DONE (D on branch `editing-kernel`, pending the owner's manual IME acceptance + merge); next: Plan E (structured transforms, live preview), Plan F (`rmark-file`, formatting, external changes), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
@@ -128,3 +131,11 @@ Read the matching file BEFORE working in an area:
   Windows only; CI's Linux sweep excludes them and the `adapter-lines`
   job (windows-latest) compiles + tests both adapter lines. A kernel
   change touching `ViewEvent` semantics must keep that job green.
+- 三线输入改动必须双线编译 + 测试：touching `Key`/`ViewEvent`/编辑管线要同时
+  过 `cargo test -p rmark-xilem-view -p rmark-gpui-view` 与
+  `cargo check -p rmark-web-view --target wasm32-unknown-unknown` +
+  `--no-default-features`（/view 无编辑必须继续编译）。
+- main 有一处与本机 pinned rustfmt 的既有漂移（component images/selection、
+  doc 部分 tests、web-view options.rs 等）——只 fmt 本任务触碰的文件
+  （`rustfmt --edition 2021 <files>`），不要 `cargo fmt -p <crate>` 全 crate
+  扫（会把漂移卷进提交）。

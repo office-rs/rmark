@@ -64,6 +64,10 @@ jobs:
       run: rustup target add wasm32-unknown-unknown
     - name: Cross-check wasm-facing crates
       run: cargo check -p rmark-layout -p rmark-renderer -p rmark-component -p rmark-export -p rmark-wasm-digest -p rmark-web-view --target wasm32-unknown-unknown --verbose
+    # /view 构建（Plan D Task 9，spec §5.14）：--no-default-features 必须编译
+    # ——编辑面整体缺席，`editable: true` 在 SDK 入口抛错。
+    - name: Cross-check the /view build (no editing)
+      run: cargo check -p rmark-web-view --no-default-features --target wasm32-unknown-unknown --verbose
 
   # wasm 侧黄金摘要对账（spec §6.1，附录 C-8）：同一个摘要套件在
   # wasm32 上重算并与 native 基线对账；漂移是平台浮点的发现，CI 只红不改基线。
