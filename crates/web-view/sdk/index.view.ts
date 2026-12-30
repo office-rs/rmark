@@ -18,6 +18,7 @@ export const Rmark = RmarkView as unknown as (new (...args: never[]) => RmarkIns
 };
 export type {
   Mode,
+  FormatState,
   ThemeSpec,
   ThemeTokens,
   OutlineItem,

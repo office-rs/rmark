@@ -5,6 +5,7 @@
 // `editable` init — spec §5.14).
 
 import { FontRuntime } from '@office-rs/font-runtime';
+import { editorApi } from './editorApi';
 import { deferCb, macroDeferCb, scheduleNext, withKick } from './loop';
 import {
   codepointsOf,
@@ -18,6 +19,7 @@ import { ensureFonts, toFontFlowError } from './fontFlow';
 import { ensureImages } from './imageFlow';
 import { createImeLayer, createTransparentLayerAdapter, type ImeAdapter } from './ime';
 import type {
+  FormatState,
   Hit,
   ImageState,
   LinkTarget,
@@ -215,6 +217,17 @@ export function createRmark(
           o.onCaretChange(payload as Rect | null);
         }),
       );
+      // Format-state reports exist only in the full build (the /view wasm
+      // has no setOnFormatChange); editable init already proved the full
+      // entry (step ①). Payload = the parsed format-state JSON (appendix
+      // C-7); deferred to a microtask like every other callback.
+      if (o.editable) {
+        (raw as unknown as WasmMarkdownEditing).setOnFormatChange(
+          deferCb((payload: unknown) => {
+            o.onFormatChange(payload as FormatState);
+          }),
+        );
+      }
       inst.wireDom();
       // ⑩ wrap + first kick.
       inst.mw = withKick(inst.raw, () => inst.kick());
@@ -636,41 +649,14 @@ export function createRmark(
       return this.mw as unknown as WasmMarkdownEditing;
     }
 
-    setEditable(on: boolean): boolean {
-      return this.emw.setEditable(on);
-    }
     undo(): boolean {
       return this.emw.undo();
     }
     redo(): boolean {
       return this.emw.redo();
     }
-    canUndo(): boolean {
-      return this.emw.canUndo();
-    }
-    canRedo(): boolean {
-      return this.emw.canRedo();
-    }
-    cursor(): number {
-      return this.emw.cursor();
-    }
-    setCursor(pos: number): void {
-      this.emw.setCursor(pos);
-    }
-    select(anchor: number, head: number): void {
-      this.emw.select(anchor, head);
-    }
     reload(text: string): Promise<void> {
       return this.applySource(text, true);
-    }
-    isDirty(): boolean {
-      return this.emw.isDirty();
-    }
-    markSaved(): void {
-      this.emw.markSaved();
-    }
-    isComposing(): boolean {
-      return this.emw.isComposing();
     }
     /** copy() + delete the selection (appendix E-8). */
     async cut(): Promise<boolean> {
@@ -684,11 +670,6 @@ export function createRmark(
     async paste(): Promise<void> {
       const text = await navigator.clipboard.readText();
       this.emw.handlePaste(text);
-    }
-    focus(): void {
-      if (this.imeLayerEl !== null) {
-        this.imeLayerEl.focus({ preventScroll: true });
-      }
     }
 
     source(): string {
@@ -756,9 +737,6 @@ export function createRmark(
     setTheme(theme: ThemeSpec): void {
       this.mw.setTheme(themeSpec(theme));
     }
-    setMode(mode: RmarkOptions['mode']): void {
-      this.mw.setMode(modeCode(mode ?? 'rendered'));
-    }
     async registerFont(bytes: Uint8Array): Promise<boolean> {
       return this.mw.registerFont(bytes);
     }
@@ -786,6 +764,13 @@ export function createRmark(
       this.canvas.remove();
     }
   };
+
+  // The mode + transform/formatState surface (Plan E) rides the
+  // prototype (editorApi.ts — core.ts's line budget): `setMode` serves
+  // read-only instances too; the transform half only runs where the
+  // wasm has it (hosts reach it through RmarkEditor; the /view build
+  // refuses editable init first).
+  Object.assign(RmarkImpl.prototype, editorApi);
 
   // The static `init` is the only constructor hosts touch.
   return RmarkImpl as unknown as (new (...args: never[]) => Rmark) & {

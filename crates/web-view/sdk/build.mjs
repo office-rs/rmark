@@ -37,6 +37,8 @@ const REQUIRED_DIST_FILES = [
   'src/outline.d.ts',
   'src/core.js',
   'src/core.d.ts',
+  'src/editorApi.js',
+  'src/editorApi.d.ts',
   'wasm/rmark_web_view.js',
   'wasm/rmark_web_view.d.ts',
   'wasm/rmark_web_view_bg.wasm',

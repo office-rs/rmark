@@ -1,16 +1,19 @@
 //! Init-arg parsing for the two wasm factories — target-independent so
 //! native tests pin the JS vocabulary before the wasm build runs.
 
+#[cfg(feature = "editing")]
+use rmark_component::{FormatState, ListKindState, Transform};
 use rmark_layout::Mode;
 use rmark_theme::Theme;
 
-/// The JS `mode` code: 0 = Rendered, anything else = Source.
+/// The JS `mode` code: 0 = Rendered, 1 = Source, anything else =
+/// LivePreview.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn parse_mode(mode: u8) -> Mode {
-    if mode == 0 {
-        Mode::Rendered
-    } else {
-        Mode::Source
+    match mode {
+        0 => Mode::Rendered,
+        1 => Mode::Source,
+        _ => Mode::LivePreview,
     }
 }
 
@@ -162,6 +165,136 @@ pub fn rect_json(rect: Option<rmark_layout::Rect>) -> String {
         ),
         None => "null".to_string(),
     }
+}
+
+// ---- structured transforms (Plan E task 7) ----
+//
+// These reference `rmark-component/editing` types, so they exist only
+// with the feature — the /view build (`--no-default-features`) drops
+// them along with the whole transform surface. Native tests run with
+// the default feature set and pin the JS vocabulary before the wasm
+// build runs.
+
+/// The optional `args` JSON of [`parse_transform`]: every key optional;
+/// required keys are enforced per transform by the parser.
+#[cfg(feature = "editing")]
+#[derive(serde::Deserialize)]
+struct TransformArgsWire {
+    url: Option<String>,
+    title: Option<String>,
+    level: Option<u8>,
+    lang: Option<String>,
+    rows: Option<usize>,
+    cols: Option<usize>,
+    alt: Option<String>,
+}
+
+/// The JS `executeTransform(name, args)` vocabulary → the kernel's
+/// [`Transform`]: the twenty names the SDK's editor methods emit (camelCase,
+/// appendix F-6); `args` is the JSON object string the SDK built (or
+/// `None`). Unknown names, broken JSON, non-object args and missing
+/// required keys (`link`/`image` need `url`, `insertTable` needs
+/// `rows`+`cols`) are Errs — never partial transforms.
+#[cfg(feature = "editing")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn parse_transform(name: &str, args: Option<&str>) -> Result<Transform, String> {
+    // The args parse eagerly for EVERY name: no-arg transforms reject
+    // broken JSON the same way argumented ones do, and `None` means an
+    // all-empty wire (the no-arg method calls).
+    let a = match args {
+        None => TransformArgsWire {
+            url: None,
+            title: None,
+            level: None,
+            lang: None,
+            rows: None,
+            cols: None,
+            alt: None,
+        },
+        Some(json) => serde_json::from_str(json)
+            .map_err(|e| format!("invalid transform args for {name}: {e}"))?,
+    };
+    match name {
+        "bold" => Ok(Transform::Bold),
+        "italic" => Ok(Transform::Italic),
+        "strike" => Ok(Transform::Strike),
+        "code" => Ok(Transform::Code),
+        "link" => match a.url {
+            Some(url) => Ok(Transform::Link {
+                url,
+                title: a.title,
+            }),
+            None => Err("link requires {\"url\": …}".to_string()),
+        },
+        "heading" => Ok(Transform::Heading(a.level)),
+        "bulletList" => Ok(Transform::BulletList),
+        "orderedList" => Ok(Transform::OrderedList),
+        "taskList" => Ok(Transform::TaskList),
+        "blockquote" => Ok(Transform::Blockquote),
+        "codeBlock" => Ok(Transform::CodeBlock { lang: a.lang }),
+        "horizontalRule" => Ok(Transform::HorizontalRule),
+        "image" => match a.url {
+            Some(url) => Ok(Transform::Image {
+                url,
+                alt: a.alt.unwrap_or_default(),
+            }),
+            None => Err("image requires {\"url\": …}".to_string()),
+        },
+        "insertTable" => match (a.rows, a.cols) {
+            (Some(rows), Some(cols)) => Ok(Transform::InsertTable { rows, cols }),
+            _ => Err("insertTable requires {\"rows\": …, \"cols\": …}".to_string()),
+        },
+        "insertTableRow" => Ok(Transform::InsertTableRow),
+        "insertTableColumn" => Ok(Transform::InsertTableColumn),
+        "deleteTableRow" => Ok(Transform::DeleteTableRow),
+        "deleteTableColumn" => Ok(Transform::DeleteTableColumn),
+        "indent" => Ok(Transform::Indent),
+        "outdent" => Ok(Transform::Outdent),
+        _ => Err(format!("unknown transform: {name}")),
+    }
+}
+
+/// The `onFormatChange` / `formatState()` payload: field order follows
+/// [`FormatState`]'s declaration (serde struct serialization), with the
+/// camelCase renames the TS SDK types (`codeBlock`, `inTable`) and the
+/// list flavor keywords.
+#[cfg(feature = "editing")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn format_state_json(fs: &FormatState) -> String {
+    #[derive(serde::Serialize)]
+    struct Wire<'a> {
+        bold: bool,
+        italic: bool,
+        strike: bool,
+        code: bool,
+        link: Option<&'a str>,
+        heading: Option<u8>,
+        list: Option<&'static str>,
+        task: Option<bool>,
+        quote: bool,
+        #[serde(rename = "codeBlock")]
+        code_block: bool,
+        #[serde(rename = "inTable")]
+        in_table: bool,
+    }
+    let wire = Wire {
+        bold: fs.bold,
+        italic: fs.italic,
+        strike: fs.strike,
+        code: fs.code,
+        link: fs.link.as_deref(),
+        heading: fs.heading,
+        list: fs.list.map(|kind| match kind {
+            ListKindState::Bullet => "bullet",
+            ListKindState::Ordered => "ordered",
+            ListKindState::Task => "task",
+        }),
+        task: fs.task,
+        quote: fs.quote,
+        code_block: fs.code_block,
+        in_table: fs.in_table,
+    };
+    serde_json::to_string(&wire).expect("format state wire serializes")
 }
 
 #[cfg(test)]

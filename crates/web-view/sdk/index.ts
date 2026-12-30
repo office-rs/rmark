@@ -11,6 +11,7 @@ export const Rmark = createRmark(
 );
 export type {
   Mode,
+  FormatState,
   ThemeSpec,
   ThemeTokens,
   OutlineItem,

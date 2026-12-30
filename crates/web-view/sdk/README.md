@@ -50,7 +50,7 @@ await viewer.loadSource(markdownText);
 
 | Option | Default | Meaning |
 |---|---|---|
-| `mode` | `'rendered'` | `'rendered'` \| `'source'` |
+| `mode` | `'rendered'` | `'rendered'` \| `'source'` \| `'live-preview'` (blend: the editing-focus block lays as source — without a focus, everything renders) |
 | `theme` | `'light'` | `'light'` \| `'dark'` \| partial theme JSON |
 | `progressive` | `'idle'` | viewport-first layout + idle backfill (`'off'` = lay everything at once) |
 | `showFrontmatter` | `false` | show the YAML/`+++` frontmatter block |
@@ -66,7 +66,8 @@ await viewer.loadSource(markdownText);
 `onChange(revision)` · `onOutlineChange(items)` ·
 `onSelectionChange([start, end] | null)` · `onLinkClick(target)` ·
 `onImageStateChange(url, state, error?)` · `onLayoutComplete()` ·
-`onScrollChange(y)` · `onFontError(err)`.
+`onScrollChange(y)` · `onFontError(err)` · `onFormatChange(state)`
+(full entry only — the format state under the caret / selection).
 
 All callbacks are deferred (microtask; `onLayoutComplete` macrotask) —
 calling instance methods from inside one is safe.
@@ -124,6 +125,43 @@ editor.setEditable(true);
 // editor.undo() / redo() / cursor() / setCursor() / select() /
 // reload() / isDirty() / markSaved() / isComposing() / cut() / paste()
 ```
+
+### Structured transforms
+
+The editor carries toolbar-style commands, each applied to the current
+selection / caret as ONE undo group and returning `false` when refused
+(not editable, or the transform has no target — e.g. bold on a bare
+caret in empty space):
+
+```ts
+editor.bold(); editor.italic(); editor.strike(); editor.code();
+editor.link('https://example.com', 'Example');   // title optional
+editor.heading(2); editor.heading(null);          // null clears the level
+editor.bulletList(); editor.orderedList(); editor.taskList();
+editor.blockquote(); editor.codeBlock('rust');    // lang optional
+editor.horizontalRule();
+editor.image('/p.png', 'alt');                    // alt optional
+editor.insertTable(3, 2);
+editor.insertTableRow(); editor.insertTableColumn();
+editor.deleteTableRow(); editor.deleteTableColumn();
+editor.indent(); editor.outdent();
+```
+
+`formatState()` / `onFormatChange(state)` report the formatting under
+the caret / across the selection:
+
+```ts
+const s = editor.formatState();
+// { bold, italic, strike, code, link, heading, list, task, quote,
+//   codeBlock, inTable } — e.g. { bold: true, heading: 2,
+//   list: 'ordered', link: null, task: null, ... }
+```
+
+Inline booleans aggregate "all" over the selection (every covered leaf
+must carry the property); `setMode('live-preview')` switches to the
+blend mode — the focused block lays out as source lines, everything
+else stays rendered (`setMode` also updates the instance's `mode`
+option).
 
 - `editable: true` starts in source mode; every keystroke goes through
   the kernel (`RmarkEditor.init` resolves to an `RmarkEditor`).

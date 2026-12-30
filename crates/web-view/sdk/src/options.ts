@@ -43,6 +43,7 @@ export function normalizeOptions(opts?: RmarkOptions): Required<RmarkOptions> {
     onScrollChange: o.onScrollChange ?? noCallback,
     editable: o.editable ?? false,
     onCaretChange: o.onCaretChange ?? noCallback,
+    onFormatChange: o.onFormatChange ?? noCallback,
   };
 }
 
@@ -90,9 +91,10 @@ export function themeFamilies(t: ThemeSpec): string[] {
   return [...names];
 }
 
-/** Rendered = 0; Source = 1 (the kernel's parse_mode vocabulary). */
-export function modeCode(m: Mode): 0 | 1 {
-  return m === 'source' ? 1 : 0;
+/** Rendered = 0; Source = 1; LivePreview = 2 (the kernel's parse_mode
+ * vocabulary). */
+export function modeCode(m: Mode): 0 | 1 | 2 {
+  return m === 'source' ? 1 : m === 'live-preview' ? 2 : 0;
 }
 
 /** Unique char codepoints of `text`, ascending (font slice planning). */

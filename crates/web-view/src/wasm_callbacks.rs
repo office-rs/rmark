@@ -18,7 +18,8 @@ use rmark_component::{ImageState, LinkTarget, OutlineItem, PointerCursor};
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) type Slot = Rc<RefCell<Option<js_sys::Function>>>;
 
-/// The eight kernel callbacks a host can observe.
+/// The kernel callbacks a host can observe (eight ungated; the format
+/// state report rides the editing feature).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 #[derive(Default, Clone)]
 pub(crate) struct JsCallbacks {
@@ -30,6 +31,10 @@ pub(crate) struct JsCallbacks {
     pub on_layout_complete: Slot,
     pub on_pointer_cursor: Slot,
     pub on_caret_change: Slot,
+    /// `onFormatChange` (editing only): the payload is the format-state
+    /// JSON, the same shape `formatState()` returns.
+    #[cfg(feature = "editing")]
+    pub on_format_change: Slot,
 }
 
 /// `on_change` payload: the new source revision (a JSON number).
@@ -252,6 +257,19 @@ impl super::wasm_markdown::WasmMarkdown {
             .on_caret_change(Box::new(move |rect: Option<rmark_layout::Rect>| {
                 fire_json(&on_caret_change_js, crate::options::rect_json(rect));
             }));
+
+        // The format-state report (editing only): the kernel fires it at
+        // every selection / edit site, right after the caret report; the
+        // payload is the `formatState()` JSON string, parsed above and
+        // deferred by the JS side like every other callback.
+        #[cfg(feature = "editing")]
+        {
+            let on_format_change_js = self.callbacks.on_format_change.clone();
+            self.component
+                .on_format_change(Box::new(move |fs: &rmark_component::FormatState| {
+                    fire_json(&on_format_change_js, crate::options::format_state_json(fs));
+                }));
+        }
     }
 }
 

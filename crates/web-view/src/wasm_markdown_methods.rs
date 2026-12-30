@@ -238,7 +238,7 @@ impl WasmMarkdown {
         Ok(())
     }
 
-    /// Rendered (0) or Source (anything else) mode.
+    /// Rendered (0), Source (1) or LivePreview (anything else) mode.
     #[wasm_bindgen(js_name = setMode)]
     pub fn set_mode(&mut self, mode: u8) {
         self.component.set_mode(options::parse_mode(mode));
@@ -494,5 +494,33 @@ impl WasmMarkdown {
                 text: text.to_owned(),
             });
         Ok(())
+    }
+
+    /// Run a structured transform (Plan E task 7) against the current
+    /// selection / caret as one undo group: false when refused (not
+    /// editable, no target). `args` is the optional JSON object string the
+    /// SDK built; a bad name or bad args is the Err half.
+    #[wasm_bindgen(js_name = executeTransform)]
+    pub fn execute_transform(&mut self, name: &str, args: Option<String>) -> Result<bool, JsValue> {
+        let transform =
+            options::parse_transform(name, args.as_deref()).map_err(|e| JsValue::from_str(&e))?;
+        Ok(self.component.execute(transform))
+    }
+
+    /// The formatting under the caret / across the selection, as the same
+    /// JSON shape the `onFormatChange` payload carries.
+    #[wasm_bindgen(js_name = formatState)]
+    pub fn format_state(&self) -> Result<JsValue, JsValue> {
+        let payload = options::format_state_json(&self.component.format_state());
+        js_sys::JSON::parse(&payload)
+    }
+
+    /// Format-state reports (the slot-fires-into contract): the kernel
+    /// fires at every selection / edit site; payload = `formatState()`'s
+    /// JSON string parsed at the boundary, deferred by the JS side like
+    /// every other callback (appendix C-7).
+    #[wasm_bindgen(js_name = setOnFormatChange)]
+    pub fn set_on_format_change(&mut self, callback: Option<js_sys::Function>) {
+        *self.callbacks.on_format_change.borrow_mut() = callback;
     }
 }

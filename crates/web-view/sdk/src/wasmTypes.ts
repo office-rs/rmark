@@ -142,4 +142,14 @@ export interface WasmMarkdownEditing extends WasmMarkdown {
   ): void;
   handleImeCommit(text: string): void;
   handlePaste(text: string): void;
+  /** Structured transform (Plan E): `name` is the camelCase vocabulary
+   * the SDK's editor methods emit; `args` the JSON object string or
+   * null. False = refused (not editable / no target); Err (bad name or
+   * args) throws. */
+  executeTransform(name: string, args: string | null): boolean;
+  /** The format-state JSON (same shape as the onFormatChange payload),
+   * already parsed by the wasm glue. */
+  formatState(): unknown;
+  /** Format-state reports; the JS side defers the payload (C-7). */
+  setOnFormatChange(cb: ((payload: unknown) => void) | null): void;
 }

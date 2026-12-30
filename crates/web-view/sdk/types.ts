@@ -2,7 +2,29 @@
 // surface mirrors rmark_component's Rust API in camelCase; editing
 // methods arrive in phase 2 as RmarkEditor.
 
-export type Mode = 'rendered' | 'source';
+export type Mode = 'rendered' | 'source' | 'live-preview';
+
+/**
+ * The formatting under the caret / across the selection (editing). The
+ * field order mirrors the wasm payload byte-for-byte (`formatState()`
+ * and `onFormatChange`); inline booleans aggregate "all" over the
+ * selection, block fields read the caret / selection-start block.
+ */
+export interface FormatState {
+  bold: boolean;
+  italic: boolean;
+  strike: boolean;
+  code: boolean;
+  /** The innermost link's destination; null outside / mixed. */
+  link: string | null;
+  heading: number | null;
+  list: 'bullet' | 'ordered' | 'task' | null;
+  /** The caret item's task box state; null when there is none. */
+  task: boolean | null;
+  quote: boolean;
+  codeBlock: boolean;
+  inTable: boolean;
+}
 
 /** Recursively-partial theme JSON (rmark-theme's token shape). */
 export type ThemeTokens = {
@@ -95,6 +117,9 @@ export interface RmarkOptions {
   /** Caret rectangle reports (viewport CSS px; null while hidden). Blink
    * never fires it; scrolling is reported per frame via repositioning. */
   onCaretChange?(rect: Rect | null): void;
+  /** Format-state reports under the caret / selection. Editing only —
+   * the /view build never fires it (it has no editing at all). */
+  onFormatChange?(state: FormatState): void;
 }
 
 /** The editing surface (spec §5.14, appendix E) — the full entry only. */
@@ -122,6 +147,34 @@ export interface RmarkEditorApi {
   paste(): Promise<void>;
   /** Focus the transparent input layer. */
   focus(): void;
+  /** Switch the display mode (also updates the instance's mode option). */
+  setMode(mode: Mode): void;
+  /** The formatting under the caret / across the selection. */
+  formatState(): FormatState;
+  // The structured transforms (Plan E): each runs against the current
+  // selection / caret as one undo group; false = refused (not editable,
+  // no target — e.g. a wrap transform aimed at a bare caret).
+  bold(): boolean;
+  italic(): boolean;
+  strike(): boolean;
+  code(): boolean;
+  link(url: string, title?: string): boolean;
+  /** null clears the heading level. */
+  heading(level: number | null): boolean;
+  bulletList(): boolean;
+  orderedList(): boolean;
+  taskList(): boolean;
+  blockquote(): boolean;
+  codeBlock(lang?: string): boolean;
+  horizontalRule(): boolean;
+  image(url: string, alt?: string): boolean;
+  insertTable(rows: number, cols: number): boolean;
+  insertTableRow(): boolean;
+  insertTableColumn(): boolean;
+  deleteTableRow(): boolean;
+  deleteTableColumn(): boolean;
+  indent(): boolean;
+  outdent(): boolean;
 }
 
 /**
@@ -146,6 +199,28 @@ export declare class RmarkEditor extends Rmark implements RmarkEditorApi {
   cut(): Promise<boolean>;
   paste(): Promise<void>;
   focus(): void;
+  setMode(mode: Mode): void;
+  formatState(): FormatState;
+  bold(): boolean;
+  italic(): boolean;
+  strike(): boolean;
+  code(): boolean;
+  link(url: string, title?: string): boolean;
+  heading(level: number | null): boolean;
+  bulletList(): boolean;
+  orderedList(): boolean;
+  taskList(): boolean;
+  blockquote(): boolean;
+  codeBlock(lang?: string): boolean;
+  horizontalRule(): boolean;
+  image(url: string, alt?: string): boolean;
+  insertTable(rows: number, cols: number): boolean;
+  insertTableRow(): boolean;
+  insertTableColumn(): boolean;
+  deleteTableRow(): boolean;
+  deleteTableColumn(): boolean;
+  indent(): boolean;
+  outdent(): boolean;
 }
 
 /** The read-only markdown viewer instance (spec §5.6 surface). */

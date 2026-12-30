@@ -154,6 +154,7 @@ function makeInstance() {
     setOnLayoutComplete: () => {},
     setOnPointerCursor: () => {},
     setOnCaretChange: () => {},
+    setOnFormatChange: () => {},
   };
   return { inst: inst as WasmMarkdown & WasmMarkdownEditing, calls };
 }

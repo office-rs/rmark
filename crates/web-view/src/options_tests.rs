@@ -8,11 +8,6 @@ use rmark_theme::Theme;
 fn parse_mode_theme_progressive() {
     assert_eq!(parse_mode(0), Mode::Rendered);
     assert_eq!(parse_mode(1), Mode::Source);
-    assert_eq!(
-        parse_mode(7),
-        Mode::Source,
-        "anything else degrades to Source"
-    );
 
     assert_eq!(parse_theme(None).unwrap(), Theme::light());
     assert_eq!(parse_theme(Some("")).unwrap(), Theme::light());
@@ -137,4 +132,197 @@ fn parse_key_extended() {
     );
     // F-keys and other vocabulary still pass through.
     assert_eq!(parse_key("F5", false), None);
+}
+
+#[test]
+fn parse_mode_live_preview() {
+    // Three modes now: 0 rendered, 1 source, everything else the
+    // live-preview blend.
+    assert_eq!(parse_mode(2), Mode::LivePreview);
+    assert_eq!(
+        parse_mode(7),
+        Mode::LivePreview,
+        "anything else degrades to LivePreview"
+    );
+}
+
+/// The editing helpers exist only with the feature (their types —
+/// `Transform` / `FormatState` — are `rmark-component/editing` exports).
+#[cfg(feature = "editing")]
+mod editing_helpers {
+    use super::*;
+    use rmark_component::{FormatState, ListKindState, Transform};
+
+    #[test]
+    fn parse_transform_names_and_args() {
+        // Every no-arg name dispatches verbatim.
+        assert_eq!(parse_transform("bold", None), Ok(Transform::Bold));
+        assert_eq!(parse_transform("italic", None), Ok(Transform::Italic));
+        assert_eq!(parse_transform("strike", None), Ok(Transform::Strike));
+        assert_eq!(parse_transform("code", None), Ok(Transform::Code));
+        assert_eq!(
+            parse_transform("bulletList", None),
+            Ok(Transform::BulletList)
+        );
+        assert_eq!(
+            parse_transform("orderedList", None),
+            Ok(Transform::OrderedList)
+        );
+        assert_eq!(parse_transform("taskList", None), Ok(Transform::TaskList));
+        assert_eq!(
+            parse_transform("blockquote", None),
+            Ok(Transform::Blockquote)
+        );
+        assert_eq!(
+            parse_transform("horizontalRule", None),
+            Ok(Transform::HorizontalRule)
+        );
+        assert_eq!(
+            parse_transform("insertTableRow", None),
+            Ok(Transform::InsertTableRow)
+        );
+        assert_eq!(
+            parse_transform("insertTableColumn", None),
+            Ok(Transform::InsertTableColumn)
+        );
+        assert_eq!(
+            parse_transform("deleteTableRow", None),
+            Ok(Transform::DeleteTableRow)
+        );
+        assert_eq!(
+            parse_transform("deleteTableColumn", None),
+            Ok(Transform::DeleteTableColumn)
+        );
+        assert_eq!(parse_transform("indent", None), Ok(Transform::Indent));
+        assert_eq!(parse_transform("outdent", None), Ok(Transform::Outdent));
+
+        // link: url required, title optional.
+        assert_eq!(
+            parse_transform("link", Some(r#"{"url":"https://x","title":"T"}"#)),
+            Ok(Transform::Link {
+                url: "https://x".to_string(),
+                title: Some("T".to_string())
+            })
+        );
+        assert_eq!(
+            parse_transform("link", Some(r#"{"url":"https://x"}"#)),
+            Ok(Transform::Link {
+                url: "https://x".to_string(),
+                title: None
+            })
+        );
+        assert!(parse_transform("link", None).is_err(), "link needs {{url}}");
+
+        // heading: no args → Heading(None), {level} → Some.
+        assert_eq!(
+            parse_transform("heading", None),
+            Ok(Transform::Heading(None))
+        );
+        assert_eq!(
+            parse_transform("heading", Some("{}")),
+            Ok(Transform::Heading(None))
+        );
+        assert_eq!(
+            parse_transform("heading", Some(r#"{"level":2}"#)),
+            Ok(Transform::Heading(Some(2)))
+        );
+
+        // codeBlock: lang optional.
+        assert_eq!(
+            parse_transform("codeBlock", None),
+            Ok(Transform::CodeBlock { lang: None })
+        );
+        assert_eq!(
+            parse_transform("codeBlock", Some(r#"{"lang":"rust"}"#)),
+            Ok(Transform::CodeBlock {
+                lang: Some("rust".to_string())
+            })
+        );
+
+        // image: url required, alt optional (empty when absent).
+        assert_eq!(
+            parse_transform("image", Some(r#"{"url":"/i.png","alt":"a"}"#)),
+            Ok(Transform::Image {
+                url: "/i.png".to_string(),
+                alt: "a".to_string()
+            })
+        );
+        assert_eq!(
+            parse_transform("image", Some(r#"{"url":"/i.png"}"#)),
+            Ok(Transform::Image {
+                url: "/i.png".to_string(),
+                alt: String::new()
+            })
+        );
+        assert!(
+            parse_transform("image", None).is_err(),
+            "image needs {{url}}"
+        );
+
+        // insertTable: rows and cols required.
+        assert_eq!(
+            parse_transform("insertTable", Some(r#"{"rows":2,"cols":3}"#)),
+            Ok(Transform::InsertTable { rows: 2, cols: 3 })
+        );
+        assert!(
+            parse_transform("insertTable", None).is_err(),
+            "insertTable needs {{rows, cols}}"
+        );
+
+        // Unknown names and broken args are Errs, never partial values.
+        assert!(parse_transform("nope", None).is_err());
+        assert!(
+            parse_transform("bold", Some("{bad")).is_err(),
+            "broken JSON errors"
+        );
+        assert!(
+            parse_transform("bold", Some("5")).is_err(),
+            "non-object args error"
+        );
+    }
+
+    #[test]
+    fn format_state_json_shape() {
+        // Field ORDER is the contract (the TS SDK types it positionally in
+        // spirit — pins stay byte-exact like every other payload).
+        let fs = FormatState {
+            bold: true,
+            italic: false,
+            strike: true,
+            code: false,
+            link: Some("https://x".to_string()),
+            heading: Some(2),
+            list: Some(ListKindState::Task),
+            task: Some(true),
+            quote: true,
+            code_block: true,
+            in_table: false,
+        };
+        assert_eq!(
+            format_state_json(&fs),
+            "{\"bold\":true,\"italic\":false,\"strike\":true,\"code\":false,\
+             \"link\":\"https://x\",\"heading\":2,\"list\":\"task\",\"task\":true,\
+             \"quote\":true,\"codeBlock\":true,\"inTable\":false}"
+        );
+
+        // The all-null default (a caret outside any structure).
+        assert_eq!(
+            format_state_json(&FormatState::default()),
+            "{\"bold\":false,\"italic\":false,\"strike\":false,\"code\":false,\
+             \"link\":null,\"heading\":null,\"list\":null,\"task\":null,\
+             \"quote\":false,\"codeBlock\":false,\"inTable\":false}"
+        );
+
+        // The other list flavors.
+        let bullet = FormatState {
+            list: Some(ListKindState::Bullet),
+            ..FormatState::default()
+        };
+        assert!(format_state_json(&bullet).contains(r#""list":"bullet""#));
+        let ordered = FormatState {
+            list: Some(ListKindState::Ordered),
+            ..FormatState::default()
+        };
+        assert!(format_state_json(&ordered).contains(r#""list":"ordered""#));
+    }
 }
