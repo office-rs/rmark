@@ -1,12 +1,18 @@
 <script setup lang="ts">
-// Status chrome: revision, selection size, CPU-fallback badge, pending.
+// Status chrome: mode, revision, selection size, CPU-fallback badge,
+// pending.
+import { computed } from 'vue';
 import type { useRmark } from '../composables/useRmark';
 
 const props = defineProps<{ rmark: ReturnType<typeof useRmark> }>();
+
+const MODE_LABELS = { rendered: '渲染', 'live-preview': '实时预览', source: '源码' } as const;
+const modeLabel = computed(() => MODE_LABELS[props.rmark.mode.value]);
 </script>
 
 <template>
   <footer class="status-bar">
+    <span>模式: {{ modeLabel }}</span>
     <span v-if="props.rmark.dirty.value" class="badge dirty" title="未保存（Ctrl+S 标记已保存）">
       • 未保存
     </span>

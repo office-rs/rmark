@@ -1,15 +1,29 @@
 //! The reference gpui host shell: toolbar, outline sidebar, status bar
 //! around a `MarkdownGpuiView` entity. All component interaction goes
 //! through the entity (via [`GpuiMarkdownHandle`]) — no command queue
-//! (appendix D-7).
+//! (appendix D-7). The toolbar carries the formatting buttons shared with
+//! the web/xilem hosts (press → transform; pressed state ← FormatState,
+//! Plan E task 10) plus an on-demand link/image URL entry row.
 
-use gpui::{div, prelude::*, px, App, Context, Entity, Window};
+use gpui::{div, prelude::*, px, App, ClickEvent, Context, Entity, Focusable, Window};
+use gpui_kit::base::{Disableable, Selectable};
 use gpui_kit::component::button::Button;
-use rmark_component::{LinkTarget, MarkdownConfig, Mode, OutlineItem, Progressive};
+use gpui_kit::component::input::{Input, InputState};
+use rmark_component::{
+    FormatState, LinkTarget, ListKindState, MarkdownConfig, Mode, OutlineItem, Progressive,
+    Transform,
+};
 use rmark_gpui_view::{GpuiMarkdownHandle, MarkdownGpuiEvent, MarkdownGpuiView};
 use rmark_theme::Theme;
 
 use crate::open_url::open_url;
+
+/// Which transform the URL entry row feeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UrlKind {
+    Link,
+    Image,
+}
 
 /// Built-in starter document so the window is never empty (mirrors the
 /// xilem host's sample).
@@ -29,10 +43,17 @@ pub(crate) struct Shell {
     source: String,
     revision: u64,
     selection_len: usize,
-    /// Mode mirror for the toolbar toggle (no mode event from the kernel).
+    /// Mode mirror for the toolbar selector (no mode event from the kernel).
     mode: Mode,
     /// Editing toggle mirror (Plan D).
     editable: bool,
+    /// Formatting under the caret / selection (FormatChanged mirror; drives
+    /// the toolbar's pressed states — Plan E task 10).
+    format: FormatState,
+    /// Pending link/image URL entry row (None = row hidden).
+    url_prompt: Option<UrlKind>,
+    /// The row's single-line text input state (kept alive across opens).
+    url_input: Entity<InputState>,
     /// The revision the host last marked saved (dirty = revision != this).
     saved_revision: u64,
     dark: bool,
@@ -63,6 +84,10 @@ impl Shell {
         let focus = editor.read(cx).focus_handle.clone();
         window.focus(&focus, cx);
 
+        // The URL entry row's single-line input (Plan E task 10); created
+        // once, cleared on confirm/cancel.
+        let url_input = cx.new(|cx| InputState::new(window, cx));
+
         Shell {
             editor,
             handle,
@@ -73,6 +98,9 @@ impl Shell {
             selection_len: 0,
             mode: Mode::Rendered,
             editable: false,
+            format: FormatState::default(),
+            url_prompt: None,
+            url_input,
             saved_revision: 0,
             dark: false,
             status: "启动中".to_string(),
@@ -90,6 +118,9 @@ impl Shell {
                     .map(|range| self.source[range].chars().count())
                     .unwrap_or(0);
             }
+            // The formatting under the caret / selection changed (Plan E
+            // task 9): mirror it so the toolbar's pressed states follow.
+            MarkdownGpuiEvent::FormatChanged(state) => self.format = state.clone(),
             MarkdownGpuiEvent::LinkClick(target) => {
                 // Anchors and footnotes scroll inside the component; only
                 // external urls reach the host.
@@ -123,45 +154,121 @@ impl Shell {
         });
     }
 
+    /// One formatting button: press → handle transform; pressed styling ←
+    /// the FormatState mirror; table ops disable outside a table.
+    fn format_button(
+        handle: &GpuiMarkdownHandle,
+        id: &'static str,
+        label: &'static str,
+        active: bool,
+        disabled: bool,
+        transform: Transform,
+    ) -> Button {
+        let handle = handle.clone();
+        Button::new(id)
+            .label(label)
+            .compact()
+            .selected(active)
+            .disabled(disabled)
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                handle.transform(transform.clone(), cx);
+            })
+    }
+
+    /// The link/image button: opens (or toggles closed) the URL entry row
+    /// and focuses its input; the transform fires on 确定.
+    fn url_prompt_button(
+        shell: &Entity<Self>,
+        input: &Entity<InputState>,
+        id: &'static str,
+        label: &'static str,
+        kind: UrlKind,
+        active: bool,
+    ) -> Button {
+        let shell = shell.clone();
+        let input = input.clone();
+        Button::new(id)
+            .label(label)
+            .compact()
+            .selected(active)
+            .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                shell.update(cx, |shell, _| {
+                    // Toggle: clicking the open row's own button closes it.
+                    shell.url_prompt = if shell.url_prompt == Some(kind) {
+                        None
+                    } else {
+                        Some(kind)
+                    };
+                });
+                // Focus the entry only when the row just opened.
+                if shell.read(cx).url_prompt == Some(kind) {
+                    let fh = input.read(cx).focus_handle(cx);
+                    window.focus(&fh, cx);
+                }
+            })
+    }
+
+    /// A mode-selector button: pushes the kernel switch and mirrors it
+    /// into shell state immediately (no mode event flows back — the host
+    /// owns the mirror, same policy as the editable toggle).
+    fn mode_button(
+        shell: &Entity<Self>,
+        handle: &GpuiMarkdownHandle,
+        id: &'static str,
+        label: &'static str,
+        target: Mode,
+        active: bool,
+        disabled: bool,
+    ) -> Button {
+        let shell = shell.clone();
+        let handle = handle.clone();
+        Button::new(id)
+            .label(label)
+            .compact()
+            .selected(active)
+            .disabled(disabled)
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                handle.set_mode(target, cx);
+                shell.update(cx, |shell, _| shell.mode = target);
+            })
+    }
+
     fn toolbar(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let shell = cx.entity();
+        let handle = self.handle.clone();
         let open_click = {
             let shell = shell.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 shell.update(cx, |shell, cx| shell.do_open(cx));
-            }
-        };
-        let mode_click = {
-            let shell = shell.clone();
-            let handle = self.handle.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                let next = match shell.read(cx).mode {
-                    Mode::Rendered => Mode::Source,
-                    Mode::Source => Mode::Rendered,
-                };
-                handle.set_mode(next, cx);
-                shell.update(cx, |shell, _| shell.mode = next);
             }
         };
         let edit_click = {
             let shell = shell.clone();
-            let handle = self.handle.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let handle = handle.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 let next = !shell.read(cx).editable;
+                let live = shell.read(cx).mode == Mode::LivePreview;
                 handle.set_editable(next, cx);
+                // Live preview is an editing face — read-only falls back
+                // to rendered (the kernel keeps the mode otherwise).
+                if !next && live {
+                    handle.set_mode(Mode::Rendered, cx);
+                }
                 shell.update(cx, |shell, _| {
                     shell.editable = next;
                     if next {
                         // set_editable(true) switches the kernel to source.
                         shell.mode = Mode::Source;
+                    } else if live {
+                        shell.mode = Mode::Rendered;
                     }
                 });
             }
         };
         let save_click = {
             let shell = shell.clone();
-            let handle = self.handle.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let handle = handle.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 // Ctrl+S's stand-in (real persistence is Plan F).
                 let rev = shell.read(cx).revision;
                 handle.mark_saved(cx);
@@ -170,73 +277,313 @@ impl Shell {
         };
         let theme_click = {
             let shell = shell.clone();
-            let handle = self.handle.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let handle = handle.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 let dark = !shell.read(cx).dark;
                 handle.set_theme(if dark { Theme::dark() } else { Theme::light() }, cx);
                 shell.update(cx, |shell, _| shell.dark = dark);
             }
         };
         let copy_click = {
-            let handle = self.handle.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let handle = handle.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 handle.copy(cx);
             }
         };
-        let mode_label = match self.mode {
-            Mode::Rendered => "模式: 渲染",
-            Mode::Source => "模式: 源码",
-        };
-        let edit_label = if self.editable {
-            "编辑: 开"
-        } else {
-            "编辑: 关"
-        };
         div()
             .flex()
-            .flex_row()
-            .gap_2()
+            .flex_col()
+            .gap_1()
             .px_2()
-            .h(px(36.0))
-            .items_center()
+            .py_1()
             .bg(gpui::rgb(0xE8E8E8))
             .child(
-                Button::new("btn-open")
-                    .label("打开")
-                    .compact()
-                    .on_click(open_click),
+                // Row 1: chrome + the three-state mode selector (live
+                // preview needs editing → disabled read-only).
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .h(px(28.0))
+                    .child(
+                        Button::new("btn-open")
+                            .label("打开")
+                            .compact()
+                            .on_click(open_click),
+                    )
+                    .child(
+                        Button::new("btn-edit")
+                            .label(if self.editable {
+                                "编辑: 开"
+                            } else {
+                                "编辑: 关"
+                            })
+                            .compact()
+                            .on_click(edit_click),
+                    )
+                    .child(
+                        Button::new("btn-save")
+                            .label("标记已保存")
+                            .compact()
+                            .on_click(save_click),
+                    )
+                    .child(
+                        Button::new("btn-theme")
+                            .label("主题")
+                            .compact()
+                            .on_click(theme_click),
+                    )
+                    .child(
+                        Button::new("btn-copy")
+                            .label("复制")
+                            .compact()
+                            .on_click(copy_click),
+                    )
+                    .child(div().text_size(px(12.0)).child("模式:"))
+                    .child(Self::mode_button(
+                        &shell,
+                        &handle,
+                        "btn-mode-rendered",
+                        "渲染",
+                        Mode::Rendered,
+                        self.mode == Mode::Rendered,
+                        false,
+                    ))
+                    .child(Self::mode_button(
+                        &shell,
+                        &handle,
+                        "btn-mode-live",
+                        "实时预览",
+                        Mode::LivePreview,
+                        self.mode == Mode::LivePreview,
+                        !self.editable,
+                    ))
+                    .child(Self::mode_button(
+                        &shell,
+                        &handle,
+                        "btn-mode-source",
+                        "源码",
+                        Mode::Source,
+                        self.mode == Mode::Source,
+                        false,
+                    )),
             )
             .child(
-                Button::new("btn-mode")
-                    .label(mode_label)
-                    .compact()
-                    .on_click(mode_click),
+                // Row 2: the formatting buttons (same group as the
+                // web/xilem hosts), wrapping when narrow.
+                div()
+                    .id("format-row")
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1()
+                    .items_center()
+                    .children(self.format_buttons(&shell)),
             )
-            .child(
-                Button::new("btn-edit")
-                    .label(edit_label)
-                    .compact()
-                    .on_click(edit_click),
-            )
-            .child(
-                Button::new("btn-save")
-                    .label("标记已保存")
-                    .compact()
-                    .on_click(save_click),
-            )
-            .child(
-                Button::new("btn-theme")
-                    .label("主题")
-                    .compact()
-                    .on_click(theme_click),
-            )
-            .child(
-                Button::new("btn-copy")
-                    .label("复制")
-                    .compact()
-                    .on_click(copy_click),
-            )
+            .children(self.url_prompt_row(cx))
             .into_any_element()
+    }
+
+    /// The row-2 buttons: activation ← the FormatState mirror (Plan E
+    /// task 10); link/image open the URL entry row instead of dispatching.
+    fn format_buttons(&self, shell: &Entity<Self>) -> Vec<Button> {
+        let handle = &self.handle;
+        let input = &self.url_input;
+        let f = &self.format;
+        let list = f.list;
+        let heading = f.heading;
+        let in_table = f.in_table;
+        vec![
+            Self::format_button(handle, "b-bold", "B", f.bold, false, Transform::Bold),
+            Self::format_button(handle, "b-italic", "I", f.italic, false, Transform::Italic),
+            Self::format_button(handle, "b-strike", "S", f.strike, false, Transform::Strike),
+            Self::format_button(handle, "b-code", "</>", f.code, false, Transform::Code),
+            Self::url_prompt_button(
+                shell,
+                input,
+                "b-link",
+                "链接",
+                UrlKind::Link,
+                f.link.is_some(),
+            ),
+            Self::format_button(
+                handle,
+                "b-h1",
+                "H1",
+                heading == Some(1),
+                false,
+                Transform::Heading(Some(1)),
+            ),
+            Self::format_button(
+                handle,
+                "b-h2",
+                "H2",
+                heading == Some(2),
+                false,
+                Transform::Heading(Some(2)),
+            ),
+            Self::format_button(
+                handle,
+                "b-h3",
+                "H3",
+                heading == Some(3),
+                false,
+                Transform::Heading(Some(3)),
+            ),
+            Self::format_button(
+                handle,
+                "b-ul",
+                "• 列表",
+                list == Some(ListKindState::Bullet),
+                false,
+                Transform::BulletList,
+            ),
+            Self::format_button(
+                handle,
+                "b-ol",
+                "1. 列表",
+                list == Some(ListKindState::Ordered),
+                false,
+                Transform::OrderedList,
+            ),
+            Self::format_button(
+                handle,
+                "b-task",
+                "☑ 任务",
+                list == Some(ListKindState::Task),
+                false,
+                Transform::TaskList,
+            ),
+            Self::format_button(
+                handle,
+                "b-quote",
+                "引用",
+                f.quote,
+                false,
+                Transform::Blockquote,
+            ),
+            Self::format_button(
+                handle,
+                "b-code-block",
+                "代码块",
+                f.code_block,
+                false,
+                Transform::CodeBlock { lang: None },
+            ),
+            Self::format_button(
+                handle,
+                "b-hr",
+                "— 分隔线",
+                false,
+                false,
+                Transform::HorizontalRule,
+            ),
+            Self::url_prompt_button(shell, input, "b-image", "图片", UrlKind::Image, false),
+            Self::format_button(
+                handle,
+                "b-table",
+                "表格",
+                false,
+                false,
+                Transform::InsertTable { rows: 2, cols: 2 },
+            ),
+            Self::format_button(
+                handle,
+                "b-row-plus",
+                "加行",
+                false,
+                !in_table,
+                Transform::InsertTableRow,
+            ),
+            Self::format_button(
+                handle,
+                "b-col-plus",
+                "加列",
+                false,
+                !in_table,
+                Transform::InsertTableColumn,
+            ),
+            Self::format_button(
+                handle,
+                "b-row-minus",
+                "删行",
+                false,
+                !in_table,
+                Transform::DeleteTableRow,
+            ),
+            Self::format_button(
+                handle,
+                "b-col-minus",
+                "删列",
+                false,
+                !in_table,
+                Transform::DeleteTableColumn,
+            ),
+        ]
+    }
+
+    /// Row 3 (on demand): URL entry + 确定/取消.
+    fn url_prompt_row(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let kind = self.url_prompt?;
+        let shell = cx.entity();
+        let handle = self.handle.clone();
+        let input = self.url_input.clone();
+        let kind_label = match kind {
+            UrlKind::Link => "链接 URL:",
+            UrlKind::Image => "图片 URL:",
+        };
+        let confirm = {
+            let shell = shell.clone();
+            let handle = handle.clone();
+            let input = input.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let url = input.read(cx).value().trim().to_string();
+                if !url.is_empty() {
+                    match kind {
+                        UrlKind::Link => {
+                            handle.link(&url, None, cx);
+                        }
+                        UrlKind::Image => {
+                            handle.image(&url, "", cx);
+                        }
+                    }
+                    shell.update(cx, |shell, _| shell.url_prompt = None);
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+        };
+        let cancel = {
+            let shell = shell.clone();
+            let input = input.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                shell.update(cx, |shell, _| shell.url_prompt = None);
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        };
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .items_center()
+                .h(px(32.0))
+                .child(div().text_size(px(12.0)).child(kind_label))
+                .child(Input::new(&input).h(px(26.0)).text_size(px(12.0)).flex_1())
+                .child(
+                    Button::new("btn-url-ok")
+                        .label("确定")
+                        .compact()
+                        .on_click(confirm),
+                )
+                .child(
+                    Button::new("btn-url-cancel")
+                        .label("取消")
+                        .compact()
+                        .on_click(cancel),
+                )
+                .into_any_element(),
+        )
     }
 
     fn outline_sidebar(&self, _cx: &Context<Self>) -> gpui::AnyElement {
@@ -269,7 +616,7 @@ impl Shell {
                     .text_size(px(12.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(gpui::rgb(0xE4E4E4)))
-                    .on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                    .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                         handle.scroll_to_anchor(&id, cx);
                     })
                     .child(text.clone())
@@ -293,6 +640,11 @@ impl Shell {
             .file_name
             .clone()
             .unwrap_or_else(|| "未打开文件".to_string());
+        let mode_label = match self.mode {
+            Mode::Rendered => "渲染",
+            Mode::LivePreview => "实时预览",
+            Mode::Source => "源码",
+        };
         div()
             .flex()
             .flex_row()
@@ -303,6 +655,7 @@ impl Shell {
             .text_size(px(12.0))
             .bg(gpui::rgb(0xE8E8E8))
             .child(format!("文件: {file_label}"))
+            .child(format!("模式: {mode_label}"))
             .child(if self.revision != self.saved_revision {
                 "• 未保存"
             } else {

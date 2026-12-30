@@ -5,6 +5,7 @@
 // persistence is Plan F); the title carries a • while dirty.
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import TopBar from './components/TopBar.vue';
+import Toolbar from './components/Toolbar.vue';
 import OutlinePane from './components/OutlinePane.vue';
 import MarkdownView from './components/MarkdownView.vue';
 import StatusBar from './components/StatusBar.vue';
@@ -68,6 +69,7 @@ watch(
 <template>
   <div class="app">
     <TopBar ref="topBar" :rmark="rmark" @loaded="docName = $event" />
+    <Toolbar :rmark="rmark" />
     <div class="body">
       <OutlinePane :rmark="rmark" />
       <MarkdownView :instance="rmark" />

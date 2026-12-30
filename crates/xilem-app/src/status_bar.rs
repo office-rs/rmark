@@ -2,6 +2,7 @@
 //! host status text.
 
 use crate::AppState;
+use rmark_component::Mode;
 use xilem::masonry::layout::Length;
 use xilem::masonry::peniko::Color;
 use xilem::style::{Padding, Style};
@@ -20,9 +21,15 @@ pub(crate) fn status_bar(app: &AppState) -> impl WidgetView<AppState> + use<> {
         None => "未打开文件".to_string(),
     };
     let dirty = app.revision != app.saved_revision;
+    let mode_label = match app.mode {
+        Mode::Rendered => "渲染",
+        Mode::LivePreview => "实时预览",
+        Mode::Source => "源码",
+    };
     sized_box(
         flex_row((
             label(format!("文件: {file_label}")).text_size(12.0),
+            label(format!("模式: {mode_label}")).text_size(12.0),
             label(if dirty { "• 未保存" } else { "已保存" }).text_size(12.0),
             label(format!("修订: {}", app.revision)).text_size(12.0),
             label(format!("选区: {} 字符", app.selection_len)).text_size(12.0),

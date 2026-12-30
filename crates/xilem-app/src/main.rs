@@ -49,6 +49,11 @@ struct AppState {
     mode: rmark_component::Mode,
     /// Editing toggle mirror (Plan D; on = source mode, text accepted).
     editable: bool,
+    /// Formatting under the caret / selection (on_format_change mirror;
+    /// drives the toolbar's pressed states — Plan E task 10).
+    format: rmark_component::FormatState,
+    /// Pending link/image URL entry row (None = row hidden).
+    url_prompt: Option<toolbar::UrlPrompt>,
     /// The revision the host last marked saved (dirty = revision != this).
     saved_revision: u64,
     /// Dark theme toggle for the toolbar label.
@@ -94,6 +99,7 @@ fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
             .map(|range| app.source[range].chars().count())
             .unwrap_or(0);
     })
+    .on_format_change(|app: &mut AppState, format| app.format = format)
     .on_link_click(|_app: &mut AppState, target| {
         // Anchors and footnotes scroll inside the component and never
         // surface here; only external urls reach the host.
@@ -167,6 +173,8 @@ fn main() -> Result<(), xilem::winit::error::EventLoopError> {
         selection_len: 0,
         mode: rmark_component::Mode::Rendered,
         editable: false,
+        format: rmark_component::FormatState::default(),
+        url_prompt: None,
         saved_revision: 0,
         dark: false,
         status: "启动中".to_string(),

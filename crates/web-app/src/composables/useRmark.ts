@@ -3,11 +3,19 @@
 // editable (Plan D) — the toolbar's 编辑/只读 toggle flips it at runtime.
 
 import { ref, shallowRef } from 'vue';
-import { initEditor, type OutlineItem, type RmarkEditor } from '@office-rs/rmark';
+import {
+  initEditor,
+  type FormatState,
+  type Mode,
+  type OutlineItem,
+  type RmarkEditor,
+} from '@office-rs/rmark';
 import { activeHeading } from '../lib/outlineTree';
+import { applyTransform } from '../lib/toolbarActions';
 import { FONT_SLICES } from '../config/fonts';
 
-export type ViewMode = 'rendered' | 'source';
+/** The display modes (Plan E three-state: rendered / live / source). */
+export type ViewMode = Mode;
 
 export function useRmark() {
   const instance = shallowRef<RmarkEditor | null>(null);
@@ -19,6 +27,8 @@ export function useRmark() {
   const revision = ref(0);
   const error = ref('');
   const mode = ref<ViewMode>('rendered');
+  /** Formatting under the caret / selection (Toolbar button states). */
+  const format = ref<FormatState | null>(null);
   /** Editing is on (the toolbar's 编辑/只读 toggle mirrors it). */
   const editable = ref(false);
   /** dirty = revision moved past the last markSaved (Ctrl+S). */
@@ -89,6 +99,9 @@ export function useRmark() {
         onLayoutComplete: () => {
           pending.value = instance.value?.layoutPending() ?? false;
         },
+        onFormatChange: (state) => {
+          format.value = state;
+        },
         onImageStateChange: () => {
           /* the canvas renders states; the chrome needs nothing yet */
         },
@@ -96,6 +109,7 @@ export function useRmark() {
       instance.value = inst;
       cpuFallback.value = inst.isCpuFallback();
       editable.value = true;
+      format.value = inst.formatState();
       whenReadyResolve?.();
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e);
@@ -114,12 +128,22 @@ export function useRmark() {
     instance.value?.setMode(next);
   }
 
-  function toggleMode(): void {
-    setMode(mode.value === 'source' ? 'rendered' : 'source');
+  /** The Toolbar's transform proxy: name → RmarkEditor method, then
+   * refresh the format mirror (the callback fires too, but a refused
+   * transform fires nothing and the mirror must stay truthful). */
+  function transform(name: string, args?: Record<string, unknown>): boolean {
+    const inst = instance.value;
+    if (!inst) {
+      return false;
+    }
+    const ok = applyTransform(inst, name, args);
+    format.value = inst.formatState();
+    return ok;
   }
 
   /** The toolbar's 编辑/只读 toggle: set_editable(true) switches the
-   * kernel to source mode; off keeps the mode but rejects text. */
+   * kernel to source mode; off keeps the mode but rejects text — except
+   * live preview, which is an editing face and falls back to rendered. */
   function toggleEditable(): void {
     const inst = instance.value;
     if (!inst) {
@@ -130,6 +154,8 @@ export function useRmark() {
     editable.value = next;
     if (next) {
       mode.value = 'source';
+    } else if (mode.value === 'live-preview') {
+      setMode('rendered');
     }
   }
 
@@ -163,11 +189,12 @@ export function useRmark() {
     editable,
     dirty,
     caret,
+    format,
     init,
     whenReady,
     load,
     setMode,
-    toggleMode,
+    transform,
     setTheme,
     selectOutline,
     refreshActive,

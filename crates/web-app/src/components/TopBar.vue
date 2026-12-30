@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// Top chrome: mode/theme toggles, open-file input, url loading, drop zone.
+// Top chrome: editable/theme toggles, open-file input, url loading, drop
+// zone. (The three-state mode selector + formatting buttons live in
+// Toolbar.vue beneath this bar.)
 import { ref } from 'vue';
 import type { useRmark } from '../composables/useRmark';
 import { applyHostTheme } from '../lib/hostTheme';
@@ -20,10 +22,6 @@ function showToast(msg: string): void {
   toastTimer = window.setTimeout(() => {
     toast.value = '';
   }, 3000);
-}
-
-function toggleMode(): void {
-  props.rmark.toggleMode();
 }
 
 function toggleTheme(): void {
@@ -73,9 +71,6 @@ defineExpose({ showToast, loadText: async (text: string, name: string) => {
 <template>
   <header class="top-bar">
     <span class="brand">rmark</span>
-    <button data-testid="mode-toggle" @click="toggleMode">
-      {{ rmark.mode.value === 'source' ? 'Rendered' : 'Source' }}
-    </button>
     <button data-testid="editable-toggle" @click="rmark.toggleEditable()">
       {{ rmark.editable.value ? '只读' : '编辑' }}
     </button>
