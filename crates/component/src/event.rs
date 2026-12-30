@@ -3,8 +3,9 @@
 
 pub use crate::config::Modifiers;
 
-
-/// Keyboard keys the component reacts to.
+/// Keyboard keys the component reacts to. The editing keys (appendix E-3)
+/// are not feature-gated: adapters translate platform input the same way
+/// regardless of the build; the component decides what consumes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     A,
@@ -16,6 +17,14 @@ pub enum Key {
     PageDown,
     Home,
     End,
+    /// A character key (no ctrl/meta/alt — the component ignores modified
+    /// character keys so host shortcuts never type into the document).
+    Char(char),
+    Enter,
+    Backspace,
+    Delete,
+    Tab,
+    Escape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +68,22 @@ pub enum ViewEvent {
     },
     FocusGained,
     FocusLost,
+    /// IME composition update (appendix E-5/E-7): the composing text and
+    /// the optional in-composition selection (UTF-16 offsets).
+    ImePreedit {
+        text: String,
+        cursor: Option<(usize, usize)>,
+    },
+    /// IME commit: the final text replaces the selection (or inserts at the
+    /// caret). The component inserts it exactly once.
+    ImeCommit {
+        text: String,
+    },
+    /// Plain-text paste (appendix E-8); line endings are normalized to the
+    /// document's dominant style before insertion.
+    Paste {
+        text: String,
+    },
 }
 
 /// Where a clicked link goes.

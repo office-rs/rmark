@@ -6535,11 +6535,13 @@ dependencies = [
 name = "rmark-component"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "image",
  "imaging",
  "peniko",
  "rmark-corpus",
  "rmark-doc",
+ "rmark-editor",
  "rmark-layout",
  "rmark-parser",
  "rmark-renderer",
@@ -6557,6 +6559,10 @@ version = "0.1.0"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "rmark-editor"
+version = "0.1.0"
 
 [[package]]
 name = "rmark-export"

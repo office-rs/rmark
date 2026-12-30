@@ -4,11 +4,11 @@
 //! walks the hit-test and the dispatch need.
 
 use crate::callbacks::PointerCursor;
-use crate::event::{Key, MouseButton, Modifiers, ViewEvent};
+use crate::event::{Key, Modifiers, MouseButton, ViewEvent};
 use crate::markdown_component::MarkdownComponent;
 
 impl MarkdownComponent {
-pub fn handle_event(&mut self, event: &ViewEvent) {
+    pub fn handle_event(&mut self, event: &ViewEvent) {
         match event {
             ViewEvent::MouseScroll { delta_y, .. } => {
                 // Web convention: positive `delta_y` scrolls DOWN (browser
@@ -18,10 +18,34 @@ pub fn handle_event(&mut self, event: &ViewEvent) {
                 self.scroll_to(0.0, self.scroll.1 + delta_y);
             }
             ViewEvent::Resize { width, height } => self.set_viewport_size(*width, *height),
-            ViewEvent::FocusGained | ViewEvent::FocusLost => {
+            ViewEvent::FocusGained => {
+                self.focused = true;
+                #[cfg(feature = "editing")]
+                crate::editing::focus_gained(self);
                 self.needs_scene = true;
                 self.scene_needs_paint = true;
             }
+            ViewEvent::FocusLost => {
+                self.focused = false;
+                // rword's strong commit: an active composition lands before
+                // focus goes (E-7).
+                #[cfg(feature = "editing")]
+                crate::editing::focus_lost(self);
+                self.needs_scene = true;
+                self.scene_needs_paint = true;
+            }
+            #[cfg(feature = "editing")]
+            ViewEvent::ImePreedit { text, .. } => crate::editing::ime_preedit(self, text),
+            #[cfg(not(feature = "editing"))]
+            ViewEvent::ImePreedit { .. } => {}
+            #[cfg(feature = "editing")]
+            ViewEvent::ImeCommit { text } => crate::editing::ime_commit(self, text),
+            #[cfg(not(feature = "editing"))]
+            ViewEvent::ImeCommit { .. } => {}
+            #[cfg(feature = "editing")]
+            ViewEvent::Paste { text } => crate::editing::paste(self, text),
+            #[cfg(not(feature = "editing"))]
+            ViewEvent::Paste { .. } => {}
             ViewEvent::MouseDown {
                 button,
                 x,
@@ -29,9 +53,12 @@ pub fn handle_event(&mut self, event: &ViewEvent) {
                 modifiers,
                 click_count,
             } => self.mouse_down(*button, *x, *y, *modifiers, *click_count),
-            ViewEvent::MouseUp { button, x, y, modifiers } => {
-                self.mouse_up(*button, *x, *y, *modifiers)
-            }
+            ViewEvent::MouseUp {
+                button,
+                x,
+                y,
+                modifiers,
+            } => self.mouse_up(*button, *x, *y, *modifiers),
             ViewEvent::MouseMove { x, y } => self.mouse_move(*x, *y),
             ViewEvent::KeyDown { key, modifiers } => self.key_down(*key, *modifiers),
         }
@@ -136,6 +163,12 @@ pub fn handle_event(&mut self, event: &ViewEvent) {
     }
 
     fn key_down(&mut self, key: Key, modifiers: Modifiers) {
+        // The editable dispatch consumes the editing keys first; whatever
+        // it declines (Page scrolling) falls to the read-only path.
+        #[cfg(feature = "editing")]
+        if self.is_editable() && crate::editing::edit_key_down(self, key, modifiers) {
+            return;
+        }
         match key {
             Key::A if modifiers.ctrl => self.select_all(),
             Key::Up => self.scroll_to(0.0, self.scroll.1 - 40.0),
@@ -143,13 +176,14 @@ pub fn handle_event(&mut self, event: &ViewEvent) {
             Key::PageDown => {
                 self.scroll_to(0.0, self.scroll.1 + self.config.viewport_height * 0.875)
             }
-            Key::PageUp => {
-                self.scroll_to(0.0, self.scroll.1 - self.config.viewport_height * 0.875)
-            }
+            Key::PageUp => self.scroll_to(0.0, self.scroll.1 - self.config.viewport_height * 0.875),
             Key::Home => self.scroll_to(0.0, 0.0),
             Key::End => self.scroll_to(0.0, f32::INFINITY),
             Key::A | Key::Left | Key::Right => {}
+            // Editing keys carry no text in the read-only path (the
+            // adapters still translate them — `Key`/`ViewEvent` are not
+            // feature-gated).
+            Key::Char(_) | Key::Enter | Key::Backspace | Key::Delete | Key::Tab | Key::Escape => {}
         }
     }
-
 }

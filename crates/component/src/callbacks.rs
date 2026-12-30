@@ -9,6 +9,7 @@ pub(crate) mod cb_bound {
     use crate::event::LinkTarget;
     use crate::images::ImageState;
     use rmark_doc::Source;
+    use rmark_layout::Rect;
     use std::ops::Range;
 
     pub type OnChangeCallback = Box<dyn Fn(&Source) + Send>;
@@ -18,6 +19,10 @@ pub(crate) mod cb_bound {
     pub type OnImageStateChangeCallback = Box<dyn Fn(&str, &ImageState) + Send>;
     pub type OnLayoutCompleteCallback = Box<dyn Fn() + Send>;
     pub type OnPointerCursorCallback = Box<dyn Fn(PointerCursor) + Send>;
+    /// Caret rectangle in viewport coordinates (CSS/logical px). Blinking
+    /// never fires it; scrolling is reported through the per-frame reposition
+    /// path, not this callback.
+    pub type OnCaretChangeCallback = Box<dyn Fn(Option<Rect>) + Send>;
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -26,6 +31,7 @@ pub(crate) mod cb_bound {
     use crate::event::LinkTarget;
     use crate::images::ImageState;
     use rmark_doc::Source;
+    use rmark_layout::Rect;
     use std::ops::Range;
 
     pub type OnChangeCallback = Box<dyn Fn(&Source)>;
@@ -35,6 +41,10 @@ pub(crate) mod cb_bound {
     pub type OnImageStateChangeCallback = Box<dyn Fn(&str, &ImageState)>;
     pub type OnLayoutCompleteCallback = Box<dyn Fn()>;
     pub type OnPointerCursorCallback = Box<dyn Fn(PointerCursor)>;
+    /// Caret rectangle in viewport coordinates (CSS/logical px). Blinking
+    /// never fires it; scrolling is reported through the per-frame reposition
+    /// path, not this callback.
+    pub type OnCaretChangeCallback = Box<dyn Fn(Option<Rect>)>;
 }
 
 pub use cb_bound::*;

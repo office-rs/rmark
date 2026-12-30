@@ -119,8 +119,7 @@ fn scroll_is_clamped() {
     let mut c = component(&"para\n\n".repeat(200));
     render_once(&mut c);
     c.scroll_to(500.0, 1.0e9);
-    let max_y =
-        (c.layout().estimate_total_height() - c.config().viewport_height).max(0.0);
+    let max_y = (c.layout().estimate_total_height() - c.config().viewport_height).max(0.0);
     assert!((c.scroll_position().1 - max_y).abs() < 1.0);
     assert_eq!(c.scroll_position().0, 0.0);
 }
@@ -368,6 +367,7 @@ fn cell_rect(
 }
 
 #[test]
+#[cfg(not(feature = "editing"))]
 fn set_editable_is_refused_without_feature() {
     let mut c = MarkdownComponent::new_native(MarkdownConfig::default());
     assert!(!c.set_editable(true));
@@ -378,9 +378,7 @@ fn set_editable_is_refused_without_feature() {
 fn image_placeholder_then_provided() {
     let urls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let mut c = component("![a](p.png)");
-    c.set_image_loader(Arc::new(CountingLoader {
-        urls: urls.clone(),
-    }));
+    c.set_image_loader(Arc::new(CountingLoader { urls: urls.clone() }));
     render_once(&mut c);
     assert_eq!(urls.lock().unwrap().as_slice(), ["p.png"]);
     assert!(c.provide_image("p.png", Ok(png_2x2())));
@@ -469,7 +467,10 @@ fn click_then_move_does_not_drag_select() {
 #[test]
 fn idle_progressive_layout_answers_geometry_queries() {
     let para = "para with enough words to wrap across the layout width repeatedly.\n\n";
-    let text = format!("# Title\n\n{0}{0}{0}{0}{0}{0}{0}{0}## Sub\n\n{0}{0}{0}{0}{0}{0}{0}{0}tail", para);
+    let text = format!(
+        "# Title\n\n{0}{0}{0}{0}{0}{0}{0}{0}## Sub\n\n{0}{0}{0}{0}{0}{0}{0}{0}tail",
+        para
+    );
     let mut c = MarkdownComponent::new_native(MarkdownConfig {
         progressive: rmark_component::Progressive::Idle,
         viewport_width: 800.0,
@@ -491,7 +492,11 @@ fn idle_progressive_layout_answers_geometry_queries() {
         }
     }
     assert!(!c.layout().pending, "idle backfill must complete");
-    assert!(c.layout().blocks.len() >= 5, "blocks laid: {}", c.layout().blocks.len());
+    assert!(
+        c.layout().blocks.len() >= 5,
+        "blocks laid: {}",
+        c.layout().blocks.len()
+    );
 
     // Geometry queries must answer on the idle-laid layout.
     let visible = c.visible_source_range();
@@ -501,7 +506,9 @@ fn idle_progressive_layout_answers_geometry_queries() {
         .unwrap_or_else(|| panic!("rect_of({}) must answer", visible.start));
     assert!(rect.width() > 0.0);
     let (x, y) = center(rect);
-    let hit = c.hit_test(x, y).expect("hit_test at a laid rect must answer");
+    let hit = c
+        .hit_test(x, y)
+        .expect("hit_test at a laid rect must answer");
     assert!(visible.contains(&hit.source_offset) || hit.source_offset >= visible.start);
     // scrollToAnchor must move the scroll on the idle path too.
     assert!(c.scroll_to_anchor("sub"), "anchor must resolve");
@@ -532,7 +539,10 @@ fn hit_test_answers_at_scrolled_positions() {
                     assert!(
                         r.y0 - 1.0 <= vy && vy <= r.y1 + 1.0,
                         "hit offset {} rect {:?} must cover viewport y {} (scroll {})",
-                        doc_hit, r, vy, c.scroll_position().1
+                        doc_hit,
+                        r,
+                        vy,
+                        c.scroll_position().1
                     );
                 }
             }
@@ -561,7 +571,10 @@ fn hit_test_after_deep_scroll_hits_the_visible_block() {
     let rect = c.rect_of(code_offset).expect("code rect");
     // The hit point: the code rect's own viewport position.
     let (x, vy) = (rect.x0 + 60.0, rect.y0 + 12.0);
-    eprintln!("scroll={scroll} rect={rect:?} hit_point=({x},{vy}) doc_y={}", vy + scroll);
+    eprintln!(
+        "scroll={scroll} rect={rect:?} hit_point=({x},{vy}) doc_y={}",
+        vy + scroll
+    );
     eprintln!("layout blocks containing doc_y:");
     let layout = c.layout();
     for b in &layout.blocks {
