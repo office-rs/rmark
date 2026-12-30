@@ -10,9 +10,7 @@
 //! so [`install_callbacks`] parks them as [`MarkdownWidgetAction`]s in a
 //! shared pending list the widget flushes at each touch point.
 
-use rmark_component::{
-    ImageState, LinkTarget, MarkdownComponent, OutlineItem, PointerCursor,
-};
+use rmark_component::{ImageState, LinkTarget, MarkdownComponent, OutlineItem, PointerCursor};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +21,14 @@ pub enum MarkdownCommand {
     Component(Arc<dyn Fn(&mut MarkdownComponent) + Send + Sync>),
     /// Copy the current selection to the platform clipboard.
     Copy,
+    /// Copy + delete the selection (appendix E-8).
+    Cut,
+    /// Undo the last history group (appendix E-6).
+    Undo,
+    /// Redo the last undone group.
+    Redo,
+    /// Turn editing on/off (appendix E-2; on switches to source mode).
+    SetEditable(bool),
 }
 
 impl MarkdownCommand {
@@ -50,10 +56,16 @@ pub enum MarkdownWidgetAction {
     /// An external link was clicked — the host opens it; anchors scroll
     /// inside the component and never surface here.
     LinkClick(LinkTarget),
-    ImageStateChanged { url: String, state: ImageState },
+    ImageStateChanged {
+        url: String,
+        state: ImageState,
+    },
     /// The progressive layout tail finished (Idle policy only).
     LayoutComplete,
     PointerCursorChanged(PointerCursor),
+    /// The caret rectangle moved (viewport coordinates; `None` while
+    /// hidden). Blinking never fires it.
+    CaretChanged(Option<rmark_component::LayoutRect>),
 }
 
 /// Wire the seven component callbacks into `pending`. The widget flushes
@@ -82,23 +94,33 @@ pub fn install_callbacks(
     }));
     let p = pending.clone();
     component.on_link_click(Box::new(move |target| {
-        p.lock().unwrap().push(MarkdownWidgetAction::LinkClick(target));
+        p.lock()
+            .unwrap()
+            .push(MarkdownWidgetAction::LinkClick(target));
     }));
     let p = pending.clone();
     component.on_image_state_change(Box::new(move |url, state| {
-        p.lock().unwrap().push(MarkdownWidgetAction::ImageStateChanged {
-            url: url.to_string(),
-            state: state.clone(),
-        });
+        p.lock()
+            .unwrap()
+            .push(MarkdownWidgetAction::ImageStateChanged {
+                url: url.to_string(),
+                state: state.clone(),
+            });
     }));
     let p = pending.clone();
     component.on_layout_complete(Box::new(move || {
         p.lock().unwrap().push(MarkdownWidgetAction::LayoutComplete);
     }));
+    let p = pending.clone();
     component.on_pointer_cursor(Box::new(move |cursor| {
-        pending
-            .lock()
+        p.lock()
             .unwrap()
             .push(MarkdownWidgetAction::PointerCursorChanged(cursor));
+    }));
+    let p = pending.clone();
+    component.on_caret_change(Box::new(move |rect| {
+        p.lock()
+            .unwrap()
+            .push(MarkdownWidgetAction::CaretChanged(rect));
     }));
 }

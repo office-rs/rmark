@@ -107,6 +107,9 @@ impl MarkdownComponent {
             }
             None => return false,
         }
+        // The edit consumed the selection (E-11's pipeline: selection =
+        // None; a stale selection would replace-reject the next edit).
+        self.selection = None;
         self.rebuild_doc(text);
         self.update_layout();
         self.scroll_to_caret();
@@ -329,6 +332,7 @@ impl MarkdownComponent {
             }
             None => return false,
         }
+        self.selection = None;
         self.rebuild_doc(text);
         self.update_layout();
         self.scroll_to_caret();

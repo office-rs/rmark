@@ -14,7 +14,7 @@ use rmark_xilem_view::{command_queue, MarkdownCommand, MarkdownWidget, MarkdownW
 use xilem::masonry::core::keyboard::{Key as MasonryKey, KeyState};
 use xilem::masonry::core::{
     Handled, KeyboardEvent, Modifiers, PointerButton, PointerButtonEvent, PointerEvent, PointerId,
-    PointerInfo, PointerState, PointerScrollEvent, PointerType, ScrollDelta, TextEvent, Widget,
+    PointerInfo, PointerScrollEvent, PointerState, PointerType, ScrollDelta, TextEvent, Widget,
 };
 use xilem::masonry::dpi::{PhysicalPosition, PhysicalSize};
 use xilem::masonry::theme::default_property_set;
@@ -57,9 +57,10 @@ fn run_command(harness: &mut TestHarness<MarkdownWidget>, command: &MarkdownComm
 
 fn load(harness: &mut TestHarness<MarkdownWidget>, text: &str) {
     let text = text.to_string();
-    run_command(harness, &MarkdownCommand::component(move |c| {
-        c.load_source(&text)
-    }));
+    run_command(
+        harness,
+        &MarkdownCommand::component(move |c| c.load_source(&text)),
+    );
     // Real hosts paint right after a load; the first paint builds the
     // layout and issues the image requests.
     harness.render();
@@ -111,7 +112,11 @@ fn wheel(
     }))
 }
 
-fn key_down(harness: &mut TestHarness<MarkdownWidget>, key: MasonryKey, modifiers: Modifiers) -> Handled {
+fn key_down(
+    harness: &mut TestHarness<MarkdownWidget>,
+    key: MasonryKey,
+    modifiers: Modifiers,
+) -> Handled {
     harness.process_text_event(TextEvent::Keyboard(KeyboardEvent {
         state: KeyState::Down,
         key,
@@ -263,10 +268,7 @@ fn link_click_routes_urls_and_scrolls_anchors() {
     // Links first (visible at scroll 0), the anchor heading reachable, and
     // enough content BELOW that scrolling to `## B` leaves the offset
     // positive (a three-line doc clamps to 0).
-    let doc = format!(
-        "[a](#b)\n\n## B\n\n[u](http://x)\n\n{}",
-        large_markdown(30)
-    );
+    let doc = format!("[a](#b)\n\n## B\n\n[u](http://x)\n\n{}", large_markdown(30));
     load(&mut harness, &doc);
 
     // Click the external link: the adapter routes it to the host. The 'u'
@@ -332,7 +334,10 @@ fn needs_frame_drives_anim_until_idle_layout_completes() {
             layout_completes += 1;
         }
     }
-    assert_eq!(layout_completes, 1, "the tail completion fires exactly once");
+    assert_eq!(
+        layout_completes, 1,
+        "the tail completion fires exactly once"
+    );
     assert!(
         !probe(&mut harness, |c| c.layout().pending),
         "tail finished within the loop budget"
@@ -345,8 +350,8 @@ fn needs_frame_drives_anim_until_idle_layout_completes() {
 const PNG_2X2: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0,
     0, 0, 253, 212, 154, 115, 0, 0, 0, 19, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 159,
-    1, 140, 255, 51, 48, 0, 0, 31, 238, 3, 253, 53, 27, 0, 51, 0, 0, 0, 0, 73, 69, 78, 68, 174,
-    66, 96, 130,
+    1, 140, 255, 51, 48, 0, 0, 31, 238, 3, 253, 53, 27, 0, 51, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+    96, 130,
 ];
 
 #[test]
@@ -360,8 +365,8 @@ fn image_inbox_feeds_provide_image() {
         MarkdownWidget::set_image_base(&mut w, dir.clone());
     });
     load(&mut harness, "![a](p.png)"); // first paint lays the placeholder and requests
-    // A touch point drains the response into `provide_image` (masonry
-    // skips clean widgets, so a bare re-render would replay the cache).
+                                       // A touch point drains the response into `provide_image` (masonry
+                                       // skips clean widgets, so a bare re-render would replay the cache).
     probe(&mut harness, |c| c.revision());
     harness.render(); // relayout with the intrinsic size
 
@@ -449,9 +454,9 @@ fn click_is_handled_and_focus_follows() {
 fn command_queue_drains_through_the_widget() {
     let mut harness = create_harness(MarkdownConfig::default());
     let q = queue();
-    q.lock().unwrap().push(MarkdownCommand::component(|c| {
-        c.load_source("# Q\n\ntext")
-    }));
+    q.lock()
+        .unwrap()
+        .push(MarkdownCommand::component(|c| c.load_source("# Q\n\ntext")));
     run_command(&mut harness, &MarkdownCommand::Copy); // no selection: no-op
     harness.edit_root_widget(|mut w| {
         while let Some(cmd) = q.lock().unwrap().pop() {
@@ -459,4 +464,179 @@ fn command_queue_drains_through_the_widget() {
         }
     });
     assert_eq!(probe(&mut harness, |c| c.revision()), 1);
+}
+
+// ----- editing (plan Task 6, appendix E-2/E-7) -----
+
+/// An editable harness (empty source, revision 0) focused like a real host.
+/// `accepts_text_input` is compile-time (masonry freezes it at
+/// WidgetAdded), so the IME session exists from the initial focus and the
+/// editable flag only gates what the component accepts.
+#[cfg(feature = "editing")]
+fn editable_harness() -> TestHarness<MarkdownWidget> {
+    let mut harness = create_harness(MarkdownConfig::default());
+    run_command(&mut harness, &MarkdownCommand::SetEditable(true));
+    drain_actions(&mut harness);
+    harness
+}
+
+/// Type a string through the keyboard path (Down per character).
+#[cfg(feature = "editing")]
+fn keyboard_type(harness: &mut TestHarness<MarkdownWidget>, text: &str) {
+    for ch in text.chars() {
+        key_down(
+            harness,
+            MasonryKey::Character(ch.to_string().into()),
+            Modifiers::empty(),
+        );
+    }
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn typing_inserts_text_and_signals_change() {
+    let mut harness = editable_harness();
+    keyboard_type(&mut harness, "hi");
+    assert_eq!(probe(&mut harness, |c| c.source().text().to_string()), "hi");
+    let actions = drain_actions(&mut harness);
+    assert!(
+        actions.contains(&MarkdownWidgetAction::Changed(1)),
+        "expected Changed(1), got {actions:?}"
+    );
+    assert!(
+        actions.contains(&MarkdownWidgetAction::Changed(2)),
+        "expected Changed(2), got {actions:?}"
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, MarkdownWidgetAction::CaretChanged(Some(_)))),
+        "expected CaretChanged(Some), got {actions:?}"
+    );
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn ime_preedit_does_not_commit_then_commit_does() {
+    use xilem::masonry::core::Ime;
+    let mut harness = editable_harness();
+    harness.process_text_event(TextEvent::Ime(Ime::Preedit("ni".to_string(), None)));
+    assert_eq!(probe(&mut harness, |c| c.source().text().to_string()), "");
+    drain_actions(&mut harness);
+
+    harness.process_text_event(TextEvent::Ime(Ime::Commit("你".to_string())));
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "你",
+        "committed exactly once"
+    );
+    drain_actions(&mut harness);
+
+    // a fresh composition swallows plain keys (E-7 anti double insert)
+    harness.process_text_event(TextEvent::Ime(Ime::Preedit("e".to_string(), None)));
+    keyboard_type(&mut harness, "x");
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "你",
+        "keys during composition are ignored"
+    );
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn ctrl_z_undoes_and_ctrl_y_redoes() {
+    let mut harness = editable_harness();
+    keyboard_type(&mut harness, "ab");
+    assert_eq!(probe(&mut harness, |c| c.source().text().to_string()), "ab");
+    key_down(
+        &mut harness,
+        MasonryKey::Character("z".into()),
+        Modifiers::CONTROL,
+    );
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "",
+        "ctrl+z undoes the typing group"
+    );
+    key_down(
+        &mut harness,
+        MasonryKey::Character("y".into()),
+        Modifiers::CONTROL,
+    );
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "ab",
+        "ctrl+y redoes it"
+    );
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn ctrl_x_cuts_via_masonry_clipboard_and_paste_restores() {
+    let mut harness = editable_harness();
+    keyboard_type(&mut harness, "ab");
+    drain_actions(&mut harness);
+    // select everything, then cut
+    key_down(
+        &mut harness,
+        MasonryKey::Character("a".into()),
+        Modifiers::CONTROL,
+    );
+    key_down(
+        &mut harness,
+        MasonryKey::Character("x".into()),
+        Modifiers::CONTROL,
+    );
+    assert_eq!(
+        harness.clipboard_contents(),
+        "ab",
+        "cut wrote the clipboard"
+    );
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "",
+        "cut deleted the selection"
+    );
+    assert_eq!(
+        probe(&mut harness, |c| c.selection()),
+        None,
+        "an edit clears the selection"
+    );
+    harness.process_text_event(TextEvent::ClipboardPaste("ab".to_string()));
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "ab",
+        "paste restored the text"
+    );
+}
+
+#[cfg(feature = "editing")]
+#[test]
+fn ime_area_follows_caret_when_editable() {
+    let mut harness = editable_harness();
+    assert!(
+        harness.has_ime_session(),
+        "session from birth (compile-time accepts_text_input)"
+    );
+    keyboard_type(&mut harness, "ab");
+    let caret = probe(&mut harness, |c| c.caret_rect().expect("caret rect"));
+    let (pos, _size) = harness.ime_rect();
+    // the IME area IS the caret rect: position == its top-left
+    assert!(
+        (pos.x - f64::from(caret.x0)).abs() <= 1.0 && (pos.y - f64::from(caret.y0)).abs() <= 1.0,
+        "ime area at the caret: pos {pos:?} vs caret origin ({}, {})",
+        caret.x0,
+        caret.y0
+    );
+
+    // Toggling editing off cannot end the frozen platform session, but the
+    // component must stop accepting text.
+    run_command(&mut harness, &MarkdownCommand::SetEditable(false));
+    drain_actions(&mut harness);
+    keyboard_type(&mut harness, "x");
+    assert_eq!(
+        probe(&mut harness, |c| c.source().text().to_string()),
+        "ab",
+        "no insertion once editing is off"
+    );
 }
