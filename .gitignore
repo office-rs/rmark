@@ -35,3 +35,4 @@ crates/web-app/dist/
 crates/web-app/test-results/
 # vitest cache leaked by a root-level run
 node_modules/
+crates/web-app/.vite/
