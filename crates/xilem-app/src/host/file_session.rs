@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rmark_component::ReloadOutcome;
 use rmark_doc::LineEnding;
-use rmark_file::{FileDoc, FileError, Watcher};
+use rmark_file::{AutoSave, FileDoc, FileError, Watcher};
 use rmark_xilem_view::WakeHub;
 
 use crate::push;
@@ -238,12 +238,14 @@ fn finish_save_as(app: &mut AppState, path: PathBuf) {
 // ----- the pump: every rerun passes through here -----
 
 /// Advance every file-session concern at the top of `app_logic`. Cheap
-/// when idle: an armed check, slot peeks, one atomic swap. Order matters:
-/// a finished write is collected BEFORE an external event is read, so the
-/// echo check compares against the bytes we just wrote.
+/// when idle: an armed check, slot peeks, one atomic swap. Order matters
+/// (fix round 4): a finished write is collected FIRST (the echo check
+/// compares against `last_written`), external changes merge NEXT, and the
+/// autosave fires LAST — an autosave racing the merge overwrites the
+/// incoming edit, and the echo rule would then swallow it as our own
+/// write (the live 13:59 loss).
 pub fn pump(app: &mut AppState) {
     rearm_autosave(app);
-    tick_autosave(app);
     if let Some(save) = app.pending_save.take() {
         if !finish_save(app, save) {
             return; // slot re-armed; wait for the closure's rerun
@@ -258,8 +260,8 @@ pub fn pump(app: &mut AppState) {
     }
     if app.external_pending.swap(false, Ordering::Relaxed) {
         if app.pending_save.is_some() {
-            // A write is still in flight (this pump started one): re-read
-            // only after it lands, or the echo check would miss it.
+            // A write is still in flight: re-read only after it lands, or
+            // the echo check would miss it.
             app.external_pending.store(true, Ordering::Relaxed);
         } else {
             start_external_change(app);
@@ -267,6 +269,12 @@ pub fn pump(app: &mut AppState) {
     }
     collect_external_change(app);
     collect_conflict_choice(app);
+    // The autosave runs LAST: any merge above re-armed the policy from
+    // the merged revision, so a due write persists the merged text —
+    // never the pre-merge bytes. With the toolbar toggle off this
+    // returns at once: the gate is the toggle itself, not just the
+    // heartbeat's armed mirror.
+    tick_autosave(app);
 }
 
 /// Mirror the autosave-arm flag for the heartbeat thread: armed exactly
@@ -280,21 +288,57 @@ fn rearm_autosave(app: &AppState) {
     app.autosave_armed.store(armed, Ordering::Relaxed);
 }
 
-/// The autosave expiry: the `AutoSave` policy gates on dirty + window
-/// elapsed + revision unsaved; the write itself is a command closure (the
-/// component owns the text).
+/// The autosave expiry (fix round 4): the write itself is a command
+/// closure (the component owns the text), gated by
+/// [`autosave_should_write`].
 fn tick_autosave(app: &mut AppState) {
-    if app.pending_save.is_some() || app.file.is_none() {
-        return;
-    }
     let dirty = app.revision != app.saved_revision;
-    if !app.autosave.should_save(dirty, app.revision, epoch_ms()) {
+    if !autosave_should_write(
+        &AutosaveGate {
+            auto_save_on: app.auto_save_on,
+            has_file: app.file.is_some(),
+            write_in_flight: app.pending_save.is_some(),
+            external_flow_active: app.await_merge || app.pending_conflict.is_some(),
+        },
+        &mut app.autosave,
+        dirty,
+        app.revision,
+        epoch_ms(),
+    ) {
         return;
     }
-    let doc = app.file.as_ref().expect("armed implies a session");
+    let doc = app.file.as_ref().expect("the gate implies a session");
     let path = doc.path.clone();
     let bom = doc.bom;
     start_write(app, path, bom, true, None);
+}
+
+/// The autosave gate's snapshot of the host state (pure for tests).
+struct AutosaveGate {
+    /// The toolbar toggle: arming the policy (`notify` on edits/merges)
+    /// never substitutes for it (the live 13:59 loss — the tick fired
+    /// with the toggle off because only the heartbeat's wake was gated).
+    auto_save_on: bool,
+    has_file: bool,
+    write_in_flight: bool,
+    /// A merge outcome or conflict choice still pending: a due write
+    /// would persist pre-merge bytes.
+    external_flow_active: bool,
+}
+
+/// The autosave fire decision, pure for tests (fix round 4): the gate
+/// first, then the policy's dirty/debounce/revision checks.
+fn autosave_should_write(
+    gate: &AutosaveGate,
+    autosave: &mut AutoSave,
+    dirty: bool,
+    revision: u64,
+    now_ms: u64,
+) -> bool {
+    if !gate.auto_save_on || !gate.has_file || gate.write_in_flight || gate.external_flow_active {
+        return false;
+    }
+    autosave.should_save(dirty, revision, now_ms)
 }
 
 /// Push the write command (component text → disk) and park the slot.

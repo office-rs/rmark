@@ -1,10 +1,10 @@
-//! Unit tests for the host's selection character count: the live
-//! acceptance crash (fix round 3) was a slice panic — the component's
-//! selection offsets move with the edited text while the host mirror
-//! holds the open-time text, and a stale offset landed inside a
-//! multi-byte char.
+//! Unit tests for the host's pure file-session decisions: the selection
+//! character count (fix round 3 — the live slice panic) and the autosave
+//! fire gate (fix round 4 — the live 13:59 write with the toggle off,
+//! which annihilated an incoming disjoint external edit).
 
-use super::selection_len;
+use super::{autosave_should_write, selection_len, AutosaveGate};
+use rmark_file::AutoSave;
 use std::ops::Range;
 
 /// `中文doc` — '文' spans bytes 3..6: byte 4 is mid-char.
@@ -54,4 +54,89 @@ fn stale_mirror_ranges_never_panic() {
     for range in live_ranges {
         let _ = selection_len(mirror, range);
     }
+}
+
+// ----- the autosave fire gate (fix round 4) -----
+
+/// A gate with everything in the "may fire" state; tests flip one field.
+fn open_gate() -> AutosaveGate {
+    AutosaveGate {
+        auto_save_on: true,
+        has_file: true,
+        write_in_flight: false,
+        external_flow_active: false,
+    }
+}
+
+#[test]
+fn toggle_off_never_writes_even_when_the_policy_is_due() {
+    // The 13:59 regression: the paste armed the policy, the toggle was
+    // off, and an unrelated rerun (the watcher's own wake) polled it and
+    // wrote pre-merge bytes over the incoming external edit.
+    let mut autosave = AutoSave::new(800);
+    autosave.notify(2, 0);
+    let gate = AutosaveGate {
+        auto_save_on: false,
+        ..open_gate()
+    };
+    assert!(!autosave_should_write(&gate, &mut autosave, true, 2, 5_000));
+}
+
+#[test]
+fn enabled_autosave_respects_the_debounce_window() {
+    let mut autosave = AutoSave::new(800);
+    autosave.notify(2, 100);
+    let gate = open_gate();
+    assert!(!autosave_should_write(&gate, &mut autosave, true, 2, 800));
+    assert!(autosave_should_write(&gate, &mut autosave, true, 2, 901));
+}
+
+#[test]
+fn write_in_flight_blocks_a_second_fire() {
+    let mut autosave = AutoSave::new(800);
+    autosave.notify(2, 100);
+    let gate = AutosaveGate {
+        write_in_flight: true,
+        ..open_gate()
+    };
+    assert!(!autosave_should_write(&gate, &mut autosave, true, 2, 5_000));
+}
+
+#[test]
+fn no_session_blocks_the_write() {
+    let mut autosave = AutoSave::new(800);
+    autosave.notify(2, 100);
+    let gate = AutosaveGate {
+        has_file: false,
+        ..open_gate()
+    };
+    assert!(!autosave_should_write(&gate, &mut autosave, true, 2, 5_000));
+}
+
+#[test]
+fn unsettled_external_flow_blocks_the_write() {
+    // While a merge outcome or conflict choice is pending, a due write
+    // would persist pre-merge bytes; the merge collects first, re-arms
+    // the policy from the merged revision, and only then may it fire.
+    let mut autosave = AutoSave::new(800);
+    autosave.notify(2, 100);
+    let gate = AutosaveGate {
+        external_flow_active: true,
+        ..open_gate()
+    };
+    assert!(!autosave_should_write(&gate, &mut autosave, true, 2, 5_000));
+}
+
+#[test]
+fn clean_document_never_fires() {
+    let mut autosave = AutoSave::new(800);
+    autosave.notify(2, 100);
+    let gate = open_gate();
+    assert!(!autosave_should_write(
+        &gate,
+        &mut autosave,
+        false,
+        2,
+        5_000
+    ));
 }

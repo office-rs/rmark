@@ -135,9 +135,12 @@ impl Shell {
     }
 
     /// The autosave expiry, driven by the heartbeat task: the `AutoSave`
-    /// policy gates on dirty + window elapsed + revision unsaved.
+    /// policy gates on dirty + window elapsed + revision unsaved. A
+    /// waiting external change blocks the tick (fix round 4, the xilem
+    /// host's 13:59 loss): the merge must land before any autosave
+    /// overwrites the file, or the echo rule swallows the incoming edit.
     pub(crate) fn autosave_tick(&mut self, cx: &mut Context<Self>) {
-        if !self.auto_save_on {
+        if !self.auto_save_on || self.external_pending.load(Ordering::Relaxed) {
             return;
         }
         let Some(doc) = self

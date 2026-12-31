@@ -33,6 +33,15 @@ toolbar (open/save/save-as/autosave toggle) ──► host::file_session
 - Save suppression: after every write `suppress_after_save(now, 500)`;
   the policy tolerates one stale trigger — a watcher event whose bytes
   equal `last_written` (what this host last wrote) is skipped as echo.
+- `pump` ordering (fix round 4): finished writes collect first (the echo
+  check compares against `last_written`), external changes merge NEXT,
+  and the autosave fires LAST. An autosave racing the merge would
+  overwrite the incoming edit and the echo rule would then swallow it as
+  our own write (the live 13:59 loss). The toolbar toggle rules the
+  autosave write itself (`autosave_should_write`, pure + tested): arming
+  the policy on edits/merges never writes with the toggle off — gating
+  only the heartbeat's wake is not enough, because every rerun polls the
+  policy.
 - The watcher callback runs on the watcher's poll thread: flag + wake,
   nothing else. Dialogs NEVER run on the UI thread (fix round 3): 打开 /
   另存为 / the conflict dialog use rfd's async API, whose future is
