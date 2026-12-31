@@ -31,3 +31,9 @@ chrono.workspace = true
 wgpu.workspace = true
 # Blocking adapter request for the preflight; already in the dep graph.
 pollster.workspace = true
+
+# Windows application manifest (build.rs): comctl32 v6 dependency for
+# rfd's TaskDialogIndirect (see assets/app.manifest). Same shape as the
+# rword xilem host's build.rs.
+[build-dependencies]
+tauri-winres = "0.3"
