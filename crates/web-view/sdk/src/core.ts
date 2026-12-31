@@ -35,6 +35,37 @@ import type { WasmMarkdown, WasmMarkdownEditing, WasmModule } from './wasmTypes'
 /** Whole-viewport raster pixel cap for CPU-fallback instances (C-3). */
 const CPU_MAX_PIXELS = 8_000_000;
 
+/**
+ * The clipboard's text flavors (appendix G-5): `navigator.clipboard.read()`
+ * carries BOTH text/plain and text/html, so an HTML paste keeps its rich
+ * source (the wasm side converts it to markdown when that is richer).
+ * `readText()` is the degraded path — read() missing (older browsers),
+ * refused (the clipboard-read permission), or no text item on the board —
+ * and pastes plain text only.
+ */
+async function readClipboardFlavors(): Promise<{ text: string; html: string | null }> {
+  const clipboard = navigator.clipboard;
+  if (typeof clipboard.read !== 'function') {
+    return { text: await clipboard.readText(), html: null };
+  }
+  try {
+    for (const item of await clipboard.read()) {
+      if (!item.types.includes('text/plain')) {
+        continue; // an image-only item; nothing textual to paste from it
+      }
+      const text = await (await item.getType('text/plain')).text();
+      let html: string | null = null;
+      if (item.types.includes('text/html')) {
+        html = await (await item.getType('text/html')).text();
+      }
+      return { text, html };
+    }
+  } catch {
+    // read() rejected (permission denied) — fall through to readText().
+  }
+  return { text: await clipboard.readText(), html: null };
+}
+
 export function createRmark(
   load: () => Promise<WasmModule>,
   support: { editing?: boolean } = {},
@@ -679,10 +710,8 @@ export function createRmark(
       return true;
     }
     async paste(): Promise<void> {
-      const text = await navigator.clipboard.readText();
-      // The read() text/html entry lands with the clipboard port
-      // (appendix G-5, Plan F task 5); for now the plain text pastes.
-      this.emw.handlePaste(text, null);
+      const flavors = await readClipboardFlavors();
+      this.emw.handlePaste(flavors.text, flavors.html);
     }
 
     source(): string {

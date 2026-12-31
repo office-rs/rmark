@@ -1,4 +1,4 @@
-// Consumer-side type check for BOTH entry points (not compiled into the
+// Consumer-side type check for ALL entry points (not compiled into the
 // package). Run: npx tsc --noEmit -p examples/tsconfig.json
 import {
   Rmark,
@@ -6,6 +6,15 @@ import {
   type RmarkOptions,
 } from '@office-rs/rmark';
 import type { RmarkInstance as RmarkViewInstance } from '@office-rs/rmark/view';
+import {
+  decodeMarkdown,
+  dominantEol,
+  encodeMarkdown,
+  pickMarkdownFile,
+  pickSaveTarget,
+  writeMarkdown,
+  type MarkdownFile,
+} from '@office-rs/rmark/file';
 
 declare const el: HTMLElement;
 
@@ -58,4 +67,21 @@ export async function viewEntry(): Promise<RmarkViewInstance> {
   await viewer.loadSource('hello');
   viewer.scrollToAnchor('intro');
   return viewer;
+}
+
+// The wasm-free file entry: pick → decode → (host edits) → save or
+// download, roundtripping the file's BOM and dominant line ending.
+export async function fileEntry(): Promise<void> {
+  const picked = await pickMarkdownFile();
+  if (picked !== null) {
+    const file: MarkdownFile = { text: picked.text, bom: picked.bom, eol: picked.eol };
+    void dominantEol(file.text);
+    const target = await pickSaveTarget(picked.name);
+    const result = await writeMarkdown(target, picked.name, file.text, file.bom);
+    if (result === 'written') {
+      void picked.handle;
+    }
+  }
+  const bytes: Uint8Array = encodeMarkdown('# hi\n', false);
+  void decodeMarkdown(bytes);
 }

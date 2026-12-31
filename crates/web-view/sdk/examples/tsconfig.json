@@ -11,7 +11,8 @@
     "baseUrl": "..",
     "paths": {
       "@office-rs/rmark": ["../dist/index.d.ts"],
-      "@office-rs/rmark/view": ["../dist/index.view.d.ts"]
+      "@office-rs/rmark/view": ["../dist/index.view.d.ts"],
+      "@office-rs/rmark/file": ["../dist/file.d.ts"]
     }
   },
   "include": ["typecheck-consumer.ts"]

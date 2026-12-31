@@ -14,6 +14,6 @@
     "forceConsistentCasingInFileNames": true,
     "lib": ["ES2020", "DOM", "DOM.Iterable"]
   },
-  "include": ["index.ts", "index.view.ts", "types.ts", "src/**/*.ts"],
+  "include": ["index.ts", "index.view.ts", "types.ts", "file.ts", "src/**/*.ts"],
   "exclude": ["__tests__", "examples", "dist", "wasm", "wasm-view"]
 }

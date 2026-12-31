@@ -143,7 +143,8 @@ export interface RmarkEditorApi {
   copy(): Promise<boolean>;
   /** copy() then delete the selection; false when nothing was selected. */
   cut(): Promise<boolean>;
-  /** navigator.clipboard.readText() → handlePaste. */
+  /** navigator.clipboard.read() flavors (plain + html) → handlePaste;
+   * readText() (plain only) when read() is missing or refused. */
   paste(): Promise<void>;
   /** Focus the transparent input layer. */
   focus(): void;

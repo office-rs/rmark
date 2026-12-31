@@ -13,14 +13,17 @@ const sdkDir = resolve(import.meta.dirname);
 const crateDir = resolve(sdkDir, '..');
 const distDir = join(sdkDir, 'dist');
 
-// The dist/ contract: both entries, the shared src/, the shared types,
-// and BOTH wasm builds (js glue + d.ts + the binary). Only the imported
-// entry's wasm reaches the network (spec §5.14) — both are on disk.
+// The dist/ contract: both entries, the standalone ./file entry, the
+// shared src/, the shared types, and BOTH wasm builds (js glue + d.ts +
+// the binary). Only the imported entry's wasm reaches the network
+// (spec §5.14) — both are on disk.
 const REQUIRED_DIST_FILES = [
   'index.js',
   'index.d.ts',
   'index.view.js',
   'index.view.d.ts',
+  'file.js',
+  'file.d.ts',
   'types.js',
   'types.d.ts',
   'src/wasmTypes.js',

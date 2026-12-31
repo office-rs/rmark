@@ -21,6 +21,11 @@
       "types": "./dist/src/outline.d.ts",
       "import": "./dist/src/outline.js",
       "default": "./dist/src/outline.js"
+    },
+    "./file": {
+      "types": "./dist/file.d.ts",
+      "import": "./dist/file.js",
+      "default": "./dist/file.js"
     }
   },
   "files": [
