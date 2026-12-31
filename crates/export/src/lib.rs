@@ -6,6 +6,11 @@ use rmark_parser::ParseOptions;
 use rmark_renderer::{build_scene, Chrome, Viewport};
 use rmark_theme::Theme;
 
+/// PDF export (Phase 3, Plan G): krilla encoder behind the `pdf-export`
+/// feature (default on). Later tasks add `to_pdf` here.
+#[cfg(feature = "pdf-export")]
+pub mod pdf;
+
 /// HTML fragment passthrough (pulldown's own writer; no page template, no
 /// CSS, no highlighting — spec §5.11).
 pub fn to_html(text: &str, opts: &ParseOptions) -> String {
@@ -31,7 +36,8 @@ pub fn render_to_scene(
     };
     // Headless export has no decoded images: url → size registrations still
     // shape the layout, but the scene shows placeholders.
-    let images: std::collections::HashMap<String, peniko::ImageData> = std::collections::HashMap::new();
+    let images: std::collections::HashMap<String, peniko::ImageData> =
+        std::collections::HashMap::new();
     let scene = build_scene(&layout, theme, &viewport, &Chrome::default(), &images);
     (layout, scene)
 }

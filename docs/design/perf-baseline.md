@@ -224,3 +224,44 @@ setup 断言合并成功，杜绝静默退化成冲突路径），`three_way` �
   法或分块——现状未覆盖，如实记账。
 - 机器同上（中档笔记本口径参考）。复跑命令同上；criterion 报告在
   `target/criterion/merge_three_way_1mb/`。
+
+## Phase 3 spike：krilla on wasm32（Plan G Task 1，2026-12-31）
+
+Plan G（PDF 导出）的门控 spike：krilla 0.8（lockfile 落 0.8.2，与 rword 同
+pin `features = ["pdf"]`）能否上 wasm32、体积代价、输出是否字节确定。三问
+全部通过：
+
+1. **wasm32 可编译**：`cargo build -p rmark-export --target
+   wasm32-unknown-unknown`（dev profile，默认 feature ⇒ `pdf-export` 开）
+   一次通过；`cargo check -p rmark-web-view --target wasm32-unknown-unknown`
+   默认与 `--no-default-features` 双配置均通过。
+2. **体积**：同口径干净重建（`rm -rf sdk/wasm sdk/wasm-view && npm run
+   build:wasm && npm run build:wasm:view`）：
+
+   | 产物 | 原始字节 | 较 Task 9 基线 | rword 预算 |
+   |---|---|---|---|
+   | full（`sdk/wasm/`，本次起带 `pdf-export` 接线） | **6,589,622** | +929 | 9,687,331（68.0%） |
+   | view（`sdk/wasm-view/`，`--no-default-features`） | **6,063,651** | ±0 | ≤ full ✓（krilla 不进 /view） |
+
+   full 仅 +929 B：本任务只落依赖接线（`rmark-web-view` 的 `pdf-export`
+   feature 拉 `rmark-export/pdf-export`），尚无真实 `exportPdf` 调用面，
+   LTO 把 krilla 死码消除到只剩图注册。远在预算内，**未触发** Phase 3
+   spec §3 的回退阶梯（关 html-paste → pdf-export 默认关）。
+3. **输出字节确定**：探针（`crates/export/src/pdf/spike_tests.rs`，
+   `#[test] #[ignore]`）用提交的 NotoSans golden 子集造两页同内容
+   Document（矩形 + 文本 run），两次完整 `finish()` 字节相同——
+   `cargo test -p rmark-export -- --ignored` 通过。krilla 0.8 满足
+   Phase 3 spec 的确定性目标。
+
+### ratchet 状态与后续
+
+- `cargo xtask wasm-size` 现在**对 full 产物报 FAIL**：6,589,622 >
+  基线 6,588,693（+929 B）。这是 spike 的**测量结果**而非违规——本任务
+  禁止 `--record`；真实导出 API 落地的后续 Plan G 任务应同口径重落
+  基线。此前基线：full 6,588,693 / view 6,063,651（Plan F Task 9）。
+- CI（P7）：`.github/workflows/rust.yml` 的 wasm cross-check 已含
+  `-p rmark-export`（默认 feature ⇒ pdf-export on ⇒ wasm32 编译 krilla
+  上 runner 常态化），本任务未改 CI，仅本地复证。
+- 复测命令：`cd crates/web-view/sdk && rm -rf wasm wasm-view && npm run
+  build:wasm && npm run build:wasm:view && cd ../../../.. && cargo xtask
+  wasm-size`（spike 后 full 行为 +929 B 为预期）。
