@@ -5,6 +5,9 @@ members = [
     "crates/doc",
     "crates/editor",
     "crates/parser",
+    # HTML paste (Plan F, appendix G-4): peer of the parser, zero workspace
+    # dependencies.
+    "crates/html",
     "crates/theme",
     "crates/highlight",
     "crates/layout",
@@ -38,6 +41,10 @@ serde_json = "1"
 # (spec §3). Default features off; "html" restores the fragment writer
 # that `rmark_parser::to_html` / `rmark-export` pass through.
 pulldown-cmark = { version = "0.13.4", default-features = false, features = ["html"] }
+# HTML paste (appendix G-4): the DOM walker pair, matched versions from
+# the html5ever workspace (pure Rust, compiles to wasm32).
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
 # Shared Rust font stack, consumed by rev like the rest of the family.
 office-rs-fonts = { git = "https://github.com/office-rs/fonts.git", rev = "0d2a6dac153007e42f88818de2efd7d5beb7a85e" }
 # Linebender ecosystem
@@ -103,6 +110,7 @@ rmark-corpus = { path = "crates/corpus" }
 rmark-doc = { path = "crates/doc" }
 rmark-editor = { path = "crates/editor" }
 rmark-parser = { path = "crates/parser" }
+rmark-html = { path = "crates/html" }
 rmark-theme = { path = "crates/theme" }
 rmark-highlight = { path = "crates/highlight" }
 rmark-layout = { path = "crates/layout" }

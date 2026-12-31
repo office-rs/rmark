@@ -185,10 +185,57 @@ fn enter_uses_dominant_line_ending_and_paste_normalizes() {
     );
     c.handle_event(&ViewEvent::Paste {
         text: "x\ny".to_owned(),
+        html: None,
     });
     assert!(
         c.source().text().contains("x\r\ny"),
         "paste normalizes LF to CRLF: {:?}",
+        c.source().text()
+    );
+}
+
+// The HTML-flavor tests ride the `html-paste` feature: with the feature
+// off the component ignores `html` and these assertions would not hold.
+#[cfg(feature = "html-paste")]
+#[test]
+fn paste_prefers_html_derived_markdown_when_richer() {
+    // G-4: the markdown differs from the plain-text flavor and is richer,
+    // so it wins (the bold survives the paste).
+    let mut c = editor("");
+    c.handle_event(&ViewEvent::Paste {
+        text: "ab".to_owned(),
+        html: Some("<p>a<b>b</b></p>".to_owned()),
+    });
+    assert_eq!(c.source().text(), "a**b**");
+}
+
+#[cfg(feature = "html-paste")]
+#[test]
+fn paste_falls_back_to_text_when_html_is_plain() {
+    // The conversion equals the plain text: using it would only add escape
+    // noise, so the text flavor wins (G-4's "≠ text" guard).
+    let mut c = editor("");
+    c.handle_event(&ViewEvent::Paste {
+        text: "ab".to_owned(),
+        html: Some("<p>ab</p>".to_owned()),
+    });
+    assert_eq!(c.source().text(), "ab");
+}
+
+#[cfg(feature = "html-paste")]
+#[test]
+fn paste_normalizes_line_endings() {
+    // A CRLF document keeps its dominant style across a multi-paragraph
+    // markdown paste.
+    let mut c = editor("a\r\nb");
+    c.set_cursor(3);
+    c.handle_event(&ViewEvent::Paste {
+        text: "x\ny".to_owned(),
+        html: Some("<p>x</p><p>y</p>".to_owned()),
+    });
+    assert!(
+        c.source().text().contains("x\r\n\r\ny"),
+        "markdown paste normalizes to CRLF: {:?}",
         c.source().text()
     );
 }

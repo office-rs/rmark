@@ -6542,6 +6542,7 @@ dependencies = [
  "rmark-corpus",
  "rmark-doc",
  "rmark-editor",
+ "rmark-html",
  "rmark-layout",
  "rmark-parser",
  "rmark-renderer",
@@ -6615,6 +6616,14 @@ version = "0.1.0"
 dependencies = [
  "syntect",
  "two-face",
+]
+
+[[package]]
+name = "rmark-html"
+version = "0.1.0"
+dependencies = [
+ "html5ever",
+ "markup5ever_rcdom",
 ]
 
 [[package]]

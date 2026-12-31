@@ -24,9 +24,11 @@ pub const LAYERS: &[(&str, u8)] = &[
     ("rmark-corpus", 1),
     ("rmark-doc", 1),
     ("rmark-theme", 1),
-    // 2 — parsing and semantic highlighting; heavy deps live here (syntect
-    // only behind the highlight crate's feature).
+    // 2 — parsing, semantic highlighting, and the HTML-paste converter;
+    // heavy deps live here (syntect only behind the highlight crate's
+    // feature, html5ever behind the html crate).
     ("rmark-parser", 2),
+    ("rmark-html", 2),
     ("rmark-highlight", 2),
     // 3 — layout: breaking, block layout, geometry, golden digest. The
     // Parley/Vello/imaging boundary (spec §3): shaping touches Parley only
@@ -70,6 +72,8 @@ pub const KNOWN_VIOLATIONS: &[(&str, &str)] = &[];
 /// (reported, not fatal): tests may reach anywhere.
 pub const FORBIDDEN_DEPS: &[(&str, &str)] = &[
     ("rmark-doc", "pulldown-cmark"),
+    // HTML conversion must not reach the markdown parser (appendix G-7).
+    ("rmark-html", "pulldown-cmark"),
     ("rmark-theme", "syntect"),
     ("rmark-layout", "parley"),
     ("rmark-layout", "vello"),

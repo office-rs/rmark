@@ -493,13 +493,15 @@ impl WasmMarkdown {
         Ok(())
     }
 
-    /// Plain-text paste; line endings normalize to the document's dominant
-    /// style.
+    /// Paste: the plain-text flavor plus the optional `text/html` flavor
+    /// (appendix G-4); the component normalizes line endings to the
+    /// document's dominant style and prefers the richer markdown.
     #[wasm_bindgen(js_name = handlePaste)]
-    pub fn handle_paste(&mut self, text: &str) -> Result<(), JsValue> {
+    pub fn handle_paste(&mut self, text: &str, html: Option<String>) -> Result<(), JsValue> {
         self.component
             .handle_event(&rmark_component::ViewEvent::Paste {
                 text: text.to_owned(),
+                html,
             });
         Ok(())
     }

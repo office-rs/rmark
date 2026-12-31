@@ -5,5 +5,10 @@
 # Scope: raw .wasm bytes only — fonts and the font-runtime JS package are
 # separate assets and never counted. The `full` / `view` lines below are
 # recorded from a clean release-wasm build of rmark (see Plan B Task 10).
-full 6084607
-view 6076629
+# 2026-12-31 (Plan F task 1, appendix G-4): re-baselined for HTML paste —
+# the web full build now carries the rmark-html converter (html5ever +
+# markup5ever_rcdom), +503,563 B / +8.3%, still 68% of the rword budget;
+# /view stays free of it (its +5.7 KB is codegen shift). Both artifacts
+# rebuilt clean, numbers via `wasm-size --record`.
+full 6588170
+view 6063515

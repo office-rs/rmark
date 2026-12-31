@@ -1,0 +1,10 @@
+[package]
+name = "rmark-html"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "HTML to markdown conversion for pasted rich text (spec appendix G-4)."
+
+[dependencies]
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"

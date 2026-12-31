@@ -79,10 +79,15 @@ pub enum ViewEvent {
     ImeCommit {
         text: String,
     },
-    /// Plain-text paste (appendix E-8); line endings are normalized to the
-    /// document's dominant style before insertion.
+    /// Paste (appendix E-8 + G-4): the plain-text flavor plus the optional
+    /// `text/html` flavor. When the latter converts to markdown that is
+    /// non-empty and differs from the plain text, the component inserts
+    /// that (feature `html-paste`); line endings are normalized to the
+    /// document's dominant style either way. The field exists regardless
+    /// of features so callers build the same event shape everywhere.
     Paste {
         text: String,
+        html: Option<String>,
     },
 }
 

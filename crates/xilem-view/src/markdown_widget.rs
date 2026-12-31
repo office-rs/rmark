@@ -536,11 +536,14 @@ impl Widget for MarkdownWidget {
                 flush_actions!(self, ctx);
             }
             // The winit backend intercepts Ctrl/Cmd+V and delivers the
-            // plain text here (appendix E-8: text-only paste).
+            // plain text here (appendix E-8; the html flavor arrives in
+            // Task 5's clipboard port — appendix G-5).
             TextEvent::ClipboardPaste(text) => {
                 if self.component.is_editable() {
-                    self.component
-                        .handle_event(&ViewEvent::Paste { text: text.clone() });
+                    self.component.handle_event(&ViewEvent::Paste {
+                        text: text.clone(),
+                        html: None,
+                    });
                     ctx.set_handled();
                     flush_actions!(self, ctx);
                 }

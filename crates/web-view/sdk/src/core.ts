@@ -512,8 +512,12 @@ export function createRmark(
           'paste',
           (e) => {
             e.preventDefault();
-            const text = (e as ClipboardEvent).clipboardData?.getData('text/plain') ?? '';
-            (this.mw as unknown as WasmMarkdownEditing).handlePaste(text);
+            const data = (e as ClipboardEvent).clipboardData;
+            const text = data?.getData('text/plain') ?? '';
+            // The text/html flavor rides along (appendix G-4): the wasm
+            // side converts it to markdown when that is richer.
+            const html = data?.getData('text/html') || null;
+            (this.mw as unknown as WasmMarkdownEditing).handlePaste(text, html);
           },
           { signal },
         );
@@ -676,7 +680,9 @@ export function createRmark(
     }
     async paste(): Promise<void> {
       const text = await navigator.clipboard.readText();
-      this.emw.handlePaste(text);
+      // The read() text/html entry lands with the clipboard port
+      // (appendix G-5, Plan F task 5); for now the plain text pastes.
+      this.emw.handlePaste(text, null);
     }
 
     source(): string {

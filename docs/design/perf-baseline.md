@@ -60,6 +60,22 @@ rmark 的门（Plan B Task 10 落数）：`full ≤ 9,687,331`、`view ≤ full`
 - 复测命令：`cd crates/web-view/sdk && rm -rf wasm wasm-view && npm run
   build:wasm && npm run build:wasm:view && cd ../../../.. && cargo xtask wasm-size --record`。
 
+### rmark 实测（2026-12-31，Plan F Task 1：html-paste）
+
+Plan F 的 HTML 粘贴（附录 G-4）让 web 完整构建带上 `rmark-html`（html5ever +
+markup5ever_rcdom + 标签子集转换器，`rmark-web-view` 的 `editing` feature 映射
+`rmark-component/html-paste`）。同口径干净重建 + `--record` 重落基线：
+
+| 产物 | 原始字节 | 较 2026-12-30 | rword 预算 |
+|---|---|---|---|
+| full（`sdk/wasm/`，editing + html-paste） | **6,588,170** | +503,563（+8.3%） | 9,687,331（68.0%） |
+| view（`sdk/wasm-view/`，`--no-default-features`） | **6,063,515** | +5,699 | ≤ full ✓ |
+
+- full 的增量是 HTML 粘贴特性的体积成本：预算内、有意的增长（`--record` 由
+  `RMARK_WASM_SIZE_UPDATE` 门控，基线文件头部有同日注记）。
+- /view 不带编辑，也就不带转换器；+5,699 B 只是 `handlePaste` 签名变化后的
+  codegen 位移。
+
 ## 击键基线（Phase 2 Plan D，2026-12-30）
 
 命令：`cargo bench -p rmark-component`（criterion，**release** profile）。

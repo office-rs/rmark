@@ -677,18 +677,33 @@ pub(crate) fn ime_commit(component: &mut MarkdownComponent, text: &str) {
     component.apply_kind(edit, GroupKind::ImeCommit);
 }
 
-/// Paste: normalize line endings to the document's dominant style, then
-/// insert as its own group (E-8: plain text only for phase 2 plan D).
-pub(crate) fn paste(component: &mut MarkdownComponent, text: &str) {
+/// Paste (appendix E-8 + G-4): prefer the HTML flavor when it converts to
+/// markdown that is non-empty and differs from the plain text (the escape
+/// noise of an equal conversion buys nothing); normalize the chosen
+/// string's line endings to the document's dominant style; insert as its
+/// own group. Without the `html-paste` feature the html flavor is ignored
+/// and the plain text pastes as before. An active composition cancels
+/// first (Plan D behavior — any applied edit drops the preedit).
+pub(crate) fn paste(component: &mut MarkdownComponent, text: &str, html: Option<&str>) {
     if component.editing.is_none() {
         return;
     }
+    #[cfg(feature = "html-paste")]
+    let chosen: String = match html.map(rmark_html::to_markdown) {
+        Some(markdown) if !markdown.is_empty() && markdown != text => markdown,
+        _ => text.to_owned(),
+    };
+    #[cfg(not(feature = "html-paste"))]
+    let chosen = {
+        let _ = html;
+        text.to_owned()
+    };
     if component.selection.is_none() {
         snap_caret_visible(component);
     }
     let normalized = match component.source().dominant_line_ending() {
-        LineEnding::Crlf => text.replace("\r\n", "\n").replace('\n', "\r\n"),
-        LineEnding::Lf => text.replace("\r\n", "\n").replace('\r', "\n"),
+        LineEnding::Crlf => chosen.replace("\r\n", "\n").replace('\n', "\r\n"),
+        LineEnding::Lf => chosen.replace("\r\n", "\n").replace('\r', "\n"),
     };
     insert_with_kind(component, &normalized, GroupKind::Paste);
 }

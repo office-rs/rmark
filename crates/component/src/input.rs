@@ -43,7 +43,7 @@ impl MarkdownComponent {
             #[cfg(not(feature = "editing"))]
             ViewEvent::ImeCommit { .. } => {}
             #[cfg(feature = "editing")]
-            ViewEvent::Paste { text } => crate::editing::paste(self, text),
+            ViewEvent::Paste { text, html } => crate::editing::paste(self, text, html.as_deref()),
             #[cfg(not(feature = "editing"))]
             ViewEvent::Paste { .. } => {}
             ViewEvent::MouseDown {

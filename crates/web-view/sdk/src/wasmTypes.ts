@@ -143,7 +143,9 @@ export interface WasmMarkdownEditing extends WasmMarkdown {
     cursorEnd: number | null,
   ): void;
   handleImeCommit(text: string): void;
-  handlePaste(text: string): void;
+  /** Paste (appendix G-4): `html` is the clipboard's text/html flavor or
+   * null; the wasm side converts it to markdown when that is richer. */
+  handlePaste(text: string, html: string | null): void;
   /** Structured transform (Plan E): `name` is the camelCase vocabulary
    * the SDK's editor methods emit; `args` the JSON object string or
    * null. False = refused (not editable / no target); Err (bad name or

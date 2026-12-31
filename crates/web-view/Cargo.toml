@@ -20,7 +20,9 @@ name = "rmark_web_view"
 default = ["editing"]
 # Editing (spec §5.14): the /view SDK build is this crate with
 # --no-default-features — the editing methods drop out of the surface.
-editing = ["rmark-component/editing"]
+# The web full build carries HTML paste (appendix G-4): the paste DOM
+# event supplies the text/html flavor the component prefers when richer.
+editing = ["rmark-component/editing", "rmark-component/html-paste"]
 
 [dependencies]
 rmark-doc = { workspace = true }
