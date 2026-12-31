@@ -94,7 +94,8 @@ pub(crate) fn conflict_dialog() -> ConflictChoice {
     match result {
         MessageDialogResult::Custom(label) if label == "重新加载" => ConflictChoice::Reload,
         MessageDialogResult::Custom(label) if label == "另存为…" => ConflictChoice::SaveAs,
-        // “保留我的修改”、Cancel（Esc）、关闭对话框——都是保留本地。
+        // "Keep my edits", Cancel (Esc), and closing the dialog all keep
+        // the local state.
         _ => ConflictChoice::Keep,
     }
 }

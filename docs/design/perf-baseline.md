@@ -76,6 +76,24 @@ markup5ever_rcdom + 标签子集转换器，`rmark-web-view` 的 `editing` featu
 - /view 不带编辑，也就不带转换器；+5,699 B 只是 `handlePaste` 签名变化后的
   codegen 位移。
 
+### rmark 实测（2026-12-31，Plan F Task 9 收口：格式化 + 合并入面）
+
+Task 2–8 落地后同口径干净重建 + `--record` 再落基线：
+
+| 产物 | 原始字节 | 较 Task 1 基线 | rword 预算 |
+|---|---|---|---|
+| full（`sdk/wasm/`） | **6,588,693** | +523 | 9,687,331（68.0%） |
+| view（`sdk/wasm-view/`） | **6,063,651** | +136 | ≤ full ✓ |
+
+- full 的 +523 B 是编辑面的格式化模块（`rmark-editor::format`）与三方合并
+  （`rmark-editor::merge`，含 `similar` 的差分调用面）随 `editing` feature
+  进入完整构建——预算内、有意的增长（基线头部同日注记）。
+- /view 的 +136 B 是 `handlePaste(text, html)` 桥接签名（Task 5）的
+  codegen 位移——签名不受 feature 门控，/view 无编辑但桥面仍移动。
+- 复测命令：`cd crates/web-view/sdk && rm -rf wasm wasm-view && npm run
+  build:wasm && npm run build:wasm:view && cd ../../../.. && cargo xtask
+  wasm-size --record`。
+
 ## 击键基线（Phase 2 Plan D，2026-12-30）
 
 命令：`cargo bench -p rmark-component`（criterion，**release** profile）。
@@ -173,3 +191,36 @@ bench profile = 优化构建）。场景：1 MB markdown（与击键 bench 同�
 6. **SDK 的 `source()` 新鲜度桥接每次编辑把整篇文档拷贝给 JS**（`sdk/src/
    core.ts` 的 onChange 路径全量复制文档文本）；修法方向：增量同步或按
    需拉取（revision 门之后只传差量）。
+7. **（Plan F Task 2）caret/anchor 字节偏移跨格式化原样保留**：格式化
+   是空白/定界符重写，同一视觉位置的字节偏移会漂移，而
+   `format_block` / `format_document` 把 caret/anchor 字面带回
+   （`TransformResult` 不做偏移映射）——表格/列表重排后插入符可能落到
+   相邻字节。修法方向：格式化编辑按前缀字节长度映射偏移。
+8. **（Plan F Task 2）EAW 区间表已知缺口**：`format/tables.rs` 的
+   `east_asian_width` 自写区间表有几处 W 区间缺口（如 `0x3248..=0x324F`
+   圈号按 1 计宽）。单元格对齐美观是唯一消费者，差一列不进渲染；补表
+   即可，无紧急性。
+
+## 合并基线（Phase 2 Plan F，2026-12-31）
+
+命令：`cargo bench -p rmark-editor --bench merge`（criterion，bench
+profile = 优化构建）。场景 `merge_three_way_1mb`：1 MB 文档（~1.6 万行
+等长 ASCII 行），saved→current 本地 50 处（25 处改行 + 25 处插行）、
+saved→incoming 外部 50 处（同构成、固定种子错位分布，两侧必不碰撞——
+setup 断言合并成功，杜绝静默退化成冲突路径），`three_way` 端到端计时
+（两侧按行差分 + 1 行边距检查 + 字节位移映射 + 产出编辑）。
+
+| 场景 | 本次实测（bench profile） | 目标（Plan F Step 1） | 达标 |
+|---|---|---|---|
+| `merge_three_way_1mb/three_way`（中位） | **14.661 ms**（主区间 14.280–15.056 ms，~65 MiB/s；n=100，3 个 high mild 离群） | ≤ 50 ms | **达标（~3.4× 余量）** |
+
+### 如实说明
+
+- 达标口径是 bench profile（优化构建），与击键/变换基线同口径；debug
+  口径未测。
+- 成本主体是 `similar` 的两次按行差分（各 ~1.6 万行）；边距检查与映射
+  是 O(改动数)，微秒级。50 处改动是 Plan F 外部修改场景的量级；改动数
+  逼近行数量级时 diff 会退化（O(ND) 的 D 随改动数走），届时需换差分算
+  法或分块——现状未覆盖，如实记账。
+- 机器同上（中档笔记本口径参考）。复跑命令同上；criterion 报告在
+  `target/criterion/merge_three_way_1mb/`。

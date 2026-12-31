@@ -15,7 +15,12 @@ rmark-doc.workspace = true
 # merge; an external crate, so the layer edge stays workspace-clean.
 similar.workspace = true
 
+[[bench]]
+name = "merge"
+harness = false
+
 # Tests parse fixtures through the one parse entry (dev-only: the layer
 # edge is reported, not fatal — xtask layers).
 [dev-dependencies]
 rmark-parser.workspace = true
+criterion.workspace = true

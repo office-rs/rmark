@@ -10,6 +10,9 @@ suite pins that).
   wasm build made with `--no-default-features` (the small-volume
   delivery for hosts that never edit; both builds are identical in
   phase 1, editor methods arrive on `RmarkEditor` in phase 2).
+- `@office-rs/rmark/file` — the standalone markdown-file entry (pure
+  TS, no wasm): byte-exact decode/encode, the dominant-EOL probe, and
+  the open/save pickers. See "Files" below.
 
 ## Browser requirements
 
@@ -97,6 +100,39 @@ The canvas owns keyboard focus (`tabIndex=0`). Drag-select / Ctrl+A /
 Shift+arrows set a source selection; the `copy` event delivers both
 `text/plain` (visible text) and `text/markdown` (raw source).
 `selectedText()` / `selectedSource()` are available to hosts too.
+
+## Files (`@office-rs/rmark/file`)
+
+The standalone file entry (Plan F) — pure TypeScript, never touches the
+SDK core or the wasm, so it bundles on its own. Byte-exact: decode →
+encode reproduces the original file bytes exactly, BOM or not; line
+endings are never normalized (the caller owns the EOL policy).
+
+```ts
+import {
+  decodeMarkdown, encodeMarkdown, dominantEol,
+  pickMarkdownFile, pickSaveTarget, writeMarkdown,
+} from '@office-rs/rmark/file';
+
+const picked = await pickMarkdownFile();     // File System Access API,
+// with a plain <input type=file> fallback (handle is null there)
+if (picked) {
+  // picked: { text, bom, eol, handle, name }
+  editor.loadSource(picked.text);
+  editor.markSaved();
+  await writeMarkdown(picked.handle, picked.name, editor.source(), picked.bom);
+}
+
+const target = await pickSaveTarget('notes.md');  // save-as (null = no API)
+await writeMarkdown(target, 'notes.md', editor.source(), picked?.bom ?? false);
+// writeMarkdown: with a handle writes in place; with null it degrades to
+// a download copy (browsers without the File System Access API).
+```
+
+Browsers have no file watching: external-change merge and autosave-to-
+disk are native-host features; web hosts save manually, autosave into
+an already-open `FileSystemFileHandle`, and guard with `beforeunload`.
+Design notes: `docs/design/06-file-format-paste.md` §7.
 
 ## CPU fallback notes
 
@@ -197,6 +233,12 @@ line-style indent.
 - Plain-text clipboard: Ctrl/Cmd+C copies, X cuts (copy + delete), V
   pastes through the kernel; line endings of pasted text follow the
   document's dominant style.
+- HTML paste (Plan F): when the clipboard carries `text/html` — via the
+  `paste` event or `paste()` reading `navigator.clipboard.read()` — the
+  kernel converts it with `rmark-html` and inserts the markdown instead
+  of the plain text (when the conversion is non-empty and differs from
+  the plain text). Without the HTML flavor the plain text pastes as
+  before. (Full entry only — `/view` has no editing.)
 - Undo groups: 500 ms of continuous typing coalesces; paste, IME
   commits, selection replaces and deletes each form their own group.
 - The host persists the text: watch `onChange` and save `source()`

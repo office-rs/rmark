@@ -590,7 +590,8 @@ fn spawn_conflict_dialog(app: &mut AppState) {
         ))
         .show();
     app.pending_conflict = Some(spawn_dialog(&app.wake, async move {
-        // “保留我的修改”、Cancel（Esc）、关闭对话框——都是保留本地。
+        // "Keep my edits", Cancel (Esc), and closing the dialog all keep
+        // the local state.
         match future.await {
             rfd::MessageDialogResult::Custom(label) if label == "重新加载" => {
                 ConflictChoice::Reload

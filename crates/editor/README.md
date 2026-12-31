@@ -2,7 +2,9 @@
 
 The editing kernel (layer 5, spec §5.12 + appendix E-1): the operations
 on the document's text — it holds **no text itself** (the text lives in
-`rmark_doc::Source`); std-only, zero dependencies.
+`rmark_doc::Source`); std-only. The one external dependency is `similar`
+(the three-way merge's line diffs — an external crate, so the layer edge
+stays workspace-clean).
 
 - `TextEdit { range, text }` + `apply_edit` — the single edit unit and
   its inverse-producing application (char-boundary / range checks; the
@@ -68,3 +70,62 @@ Consumed by `rmark-component` behind its `editing` feature; adapters and
 hosts never depend on this crate directly. Design notes:
 `docs/design/04-editing-kernel.md` (kernel) and
 `docs/design/05-structured-editing.md` (transforms, modes, FormatState).
+
+## Format (`format`, Plan F)
+
+Explicit formatting (appendix G-3): `FormatOptions { tables, lists,
+emphasis }` (default all on; each rule reads only its own switch), over
+`format_block(doc, text, at, opts)` — the caret's TOP-LEVEL block — or
+`format_document(doc, text, opts)`. Three rules:
+
+1. **Tables** — every row unified to `| a | b |`, cells padded to the
+   column's max display width (CJK counts 2 by East-Asian-Width W/F, a
+   self-written interval table), the separator row padded to the same
+   width with `---` / `:--` / `--:` / `:-:` per alignment. Ragged rows
+   keep their extra cells and fill the missing ones; an escaped `\|` is
+   never a separator.
+2. **Lists** — one list, one marker (the first item's character wins);
+   ordered lists renumber sequentially.
+3. **Emphasis** — `__` → `**`, `_` → `*` (block-majority spelling, the
+   minimal-write convention).
+
+**Invariant — "the layout digest is equal"**: a format pass touches
+whitespace and delimiter bytes only, so the RENDERING must be
+byte-identical before and after. The pinned golden `layout_digest` folds
+source byte offsets, which realignment legally shifts — compare with
+`rmark_layout::layout_digest_visible` instead (it neutralizes the
+flat→source map and footnote backref offsets; the component runs this
+check on every golden fixture; the function never feeds a baseline).
+Known debt: caret/anchor byte offsets come back LITERALLY (no offset
+mapping) — see perf-baseline's debt list.
+
+## Merge (`merge`, Plan F)
+
+`three_way(saved, current, incoming, context_lines) -> Result<Vec<TextEdit>, Conflict>`
+(appendix G-2): the external-change merge. Two line diffs against the
+same base — `saved → current` (local) and `saved → incoming` (external)
+— both in saved coordinates, so nothing depends on the History having
+tracked the local work. `TextDiff::from_lines` keeps terminators inside
+their lines, so CRLF text flows through without normalization and the
+replacement payloads are the incoming lines joined verbatim.
+
+- **Margin**: a local interval widens by `context_lines` (the component
+  passes 1) on each side BEFORE the intersection check — overlapping, or
+  within one line of each other, is a `Conflict` (nothing is produced,
+  nothing anywhere is touched); a two-line gap merges.
+- **Local pure insertions never conflict** (Task 3 ruling): an insertion
+  claims no saved line — it cannot collide, it only displaces what sits
+  below, which the byte-shift mapping accounts for. Conflicts can only
+  come from replace/delete on both sides.
+- **Mapping**: disjoint external changes map into current coordinates by
+  the accumulated byte displacement of the local changes above them;
+  the result is `TextEdit`s against the CURRENT text — applying them
+  all-or-nothing carries the external change plus every local edit.
+- `Conflict { saved_lines, local_lines, incoming_lines }` — line indices
+  in the saved snapshot's coordinates; the local interval INCLUDES the
+  margin; the first colliding pair wins (lowest external block, then
+  lowest local block).
+
+Bench: `cargo bench -p rmark-editor --bench merge`
+(`merge_three_way_1mb`, target ≤ 50 ms — numbers in
+`docs/design/perf-baseline.md`).

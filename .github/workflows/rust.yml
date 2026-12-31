@@ -53,7 +53,8 @@ jobs:
 
   # 交叉 type-check：wasm 线的代码宿主 sweep 不编译，曾静默烂掉。cargo
   # check 不链接，runner 上 rustup target add 即可。数据/解析层四 crate 之外，
-  # Plan B 起收口 layout / renderer / component / export 的 wasm 面（web-view /
+  # Plan B 起收口 layout / renderer / component / export 的 wasm 面，Plan F
+  # 起收口 rmark-html（html5ever 面）与 rmark-editor（similar 面）（web-view /
   # wasm-digest 属第 7 层，见各自 job）。触发时机沿用省分钟政策
   # （tag / 手动 dispatch，不随 PR 触发）。
   cross-check:
@@ -63,7 +64,7 @@ jobs:
     - name: Install wasm32 target
       run: rustup target add wasm32-unknown-unknown
     - name: Cross-check wasm-facing crates
-      run: cargo check -p rmark-layout -p rmark-renderer -p rmark-component -p rmark-export -p rmark-wasm-digest -p rmark-web-view --target wasm32-unknown-unknown --verbose
+      run: cargo check -p rmark-layout -p rmark-renderer -p rmark-component -p rmark-export -p rmark-html -p rmark-editor -p rmark-wasm-digest -p rmark-web-view --target wasm32-unknown-unknown --verbose
     # /view 构建（Plan D Task 9，spec §5.14）：--no-default-features 必须编译
     # ——编辑面整体缺席，`editable: true` 在 SDK 入口抛错。
     - name: Cross-check the /view build (no editing)

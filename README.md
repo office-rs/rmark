@@ -7,12 +7,10 @@ web 双目标逐像素一致；源码即真相，保真优先于一切。
 
 ## 当前状态
 
-**Phase 2 Plan E 落地：实时预览 / 所见即所得**。Phase 1 全部落地 +
-Phase 2 Plan D（源码模式可编辑）落地：内核 + Web + 原生两线；结构化变
-换（加粗 / 列表 / 表格…）、三模式（Rendered / Source / LivePreview）与
-渲染模式编辑已就绪（Plan F 文件策略仍在后头）。`Source` →
-pulldown-cmark 解析 → 排版（`office_rs_fonts::shape_line` + 极简
-first-fit 断行器）→ 带源码映射的 `DocumentLayout` →
+**Phase 2 完成（Plans A–F 落地）：源码 / 实时预览 / 所见即所得编辑 +
+结构化变换 + 格式化 + 文件 + 富文本粘贴**。内核 + Web + 原生两线；
+`Source` → pulldown-cmark 解析 → 排版（`office_rs_fonts::shape_line` +
+极简 first-fit 断行器）→ 带源码映射的 `DocumentLayout` →
 `imaging::record::Scene`，配黄金摘要锁定排版结果（native 与 wasm 在
 node 里对同一基线逐位对账）。浏览器侧 `@office-rs/rmark` SDK（WebGPU +
 vello_cpu 回退、字体切片流、双入口）与参考宿主 `crates/web-app` 可用；
@@ -22,7 +20,9 @@ vello_cpu 回退、字体切片流、双入口）与参考宿主 `crates/web-app
 编辑内核设计见
 [docs/design/04-editing-kernel.md](docs/design/04-editing-kernel.md)，
 结构化编辑设计见
-[docs/design/05-structured-editing.md](docs/design/05-structured-editing.md)。
+[docs/design/05-structured-editing.md](docs/design/05-structured-editing.md)，
+文件 / 格式化 / 粘贴设计见
+[docs/design/06-file-format-paste.md](docs/design/06-file-format-paste.md)。
 
 ## Live Demo
 
@@ -130,13 +130,48 @@ cx.subscribe(&view, |this, _, event: &MarkdownGpuiEvent, cx| {
 }).detach();
 ```
 
+## Files & Save Quick Start（Plan F）
+
+原生（`rmark-file`，字节保真：BOM 剥离/还原、行尾与末尾换行原样）：
+
+```rust
+let doc = rmark_file::read(&path)?;          // FileDoc { path, bom, eol, text }
+component.load_source(doc.text.clone());
+// 保存：按 doc.bom 还原 BOM，正文逐字节写出——不转换行尾
+rmark_file::write(&doc, &component.source())?;
+component.mark_saved();
+// 外部修改监听（父目录 watch + 防抖）；保存后 suppress_after_save 吞掉
+// 自己的事件风暴
+let mut watcher = rmark_file::Watcher::new(&path, 300, Box::new(on_change))?;
+watcher.suppress_after_save(now_ms, 500);
+// 自动保存策略：防抖 + 修订号动过才存，宿主持有真正的写盘
+let mut autosave = rmark_file::AutoSave::new(800);
+```
+
+web（SDK 的独立子入口，纯 TS 不碰 wasm；decode → encode 逐字节复原）：
+
+```ts
+import { pickMarkdownFile, writeMarkdown } from '@office-rs/rmark/file';
+
+const picked = await pickMarkdownFile();     // File System Access API + <input> 回退
+if (picked) {
+  await editor.loadSource(picked.text);      // picked: { text, bom, eol, handle, name }
+  editor.markSaved();
+  await writeMarkdown(picked.handle, picked.name, editor.source(), picked.bom);
+}
+```
+
+外部修改在组件上走三方按行合并（`reload_merge`：干净 → 静默重载；不重
+叠 → 一个 undo 组合并；重叠/相邻 → 冲突交宿主对话框）。设计见
+[docs/design/06-file-format-paste.md](docs/design/06-file-format-paste.md)。
+
 ## 跑测试 / 基准
 
 ```bash
 cargo test -j 2 --workspace   # 全量（-j 2 是本机 link.exe 的限制）
 cargo test -p rmark-layout --test golden   # 黄金摘要（RMARK_GOLDEN_UPDATE=1 显式重基线）
 node tools/digest-check.mjs   # wasm 侧黄金摘要对账（先 wasm-pack build，见该脚本）
-cargo bench -p rmark-parser -p rmark-layout -p rmark-component
+cargo bench -p rmark-parser -p rmark-layout -p rmark-component -p rmark-editor
 ```
 
 分层与棘轮（CI 与本地同门）：`cargo xtask layers && cargo xtask ratchet &&

@@ -6637,6 +6637,7 @@ dependencies = [
 name = "rmark-editor"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "rmark-doc",
  "rmark-parser",
  "similar",

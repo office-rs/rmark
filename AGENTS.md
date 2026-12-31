@@ -50,6 +50,7 @@ phase 2.
 cargo test -j 2 --workspace      # -j 2 on this machine (link.exe 1102 above that)
 cargo test -p rmark-layout       # crate-scoped
 cargo test -p rmark-editor       # editing kernel (layer 5, std-only)
+cargo test -p rmark-html -p rmark-file   # paste converter + file policies (Plan F)
 cargo test -p rmark-component --no-default-features   # editing feature OFF must compile (Plan A contract)
 cargo test -p rmark-xilem-view -p rmark-gpui-view   # native adapter lines
 cargo run -p rmark-xilem-app     # xilem reference host (GUI)
@@ -75,15 +76,18 @@ cd crates/web-app && npm run type-check && npm test && npm run smoke:nogpu
 | 1 data | `rmark-doc` | `Source` (truth) + derived tree + coordinates |
 | 1 data | `rmark-theme` | pure-data theme tokens, semantic code colors |
 | 2 parse | `rmark-parser` | pulldown-cmark → `Document` (single entry) |
+| 2 paste | `rmark-html` | pasted HTML → markdown (`to_markdown` + `escape_text`, GFM tables) |
 | 2 highlight | `rmark-highlight` | `(lang, code) -> semantic spans`; syntect behind a feature |
 | 3 layout | `rmark-layout` | flatten → shape_line → first-fit break → blocks → geometry + digest |
 | 3 render | `rmark-renderer` | `DocumentLayout` → `imaging::record::Scene` + chrome |
+| 5 editing | `rmark-editor` | TextEdit + History + motion + transforms + format + three-way merge (std-only) |
 | 5 facade | `rmark-component` | `MarkdownComponent` (read-only phase 1) |
 | 5 facade | `rmark-export` | `to_html` / `render_to_scene` (peer of component) |
 | 7 adapter | `rmark-xilem-view` | masonry `MarkdownWidget` + xilem `markdown()` view, command queue |
 | 7 adapter | `rmark-gpui-view` | `MarkdownGpuiView` Entity/Element, two-half `GpuiSink`, `GpuiMarkdownHandle` (Windows-only build) |
 | 7 web | `rmark-web-view` | wasm factories, WebGPU replay + vello_cpu fallback, callback bridge |
 | 7 web | `rmark-wasm-digest` | node-side golden digest surface (`tools/digest-check.mjs`) |
+| 7 file | `rmark-file` | byte-exact file IO, debounce, autosave policy, watcher (native IO only) |
 | 8 host | `crates/xilem-app` | xilem reference host (toolbar/outline/status, rfd open, GPU preflight) |
 | 8 host | `crates/gpui-app` | gpui reference host (Windows-only build) |
 | 8 host | `crates/web-app` | Vite + Vue 3 reference host (npm package, not a crate) |
@@ -107,7 +111,8 @@ Read the matching file BEFORE working in an area:
 | Native adapter internals (contracts) | crates/gpui-view/AGENTS.md |
 | Editing kernel (Plan D) design | docs/design/04-editing-kernel.md |
 | Structured editing (transforms / three modes / FormatState, Plan E) design | docs/design/05-structured-editing.md |
-| Next work | Plans A–E are DONE (E: structured transforms + LivePreview + rendered-mode editing); next: Plan F (`rmark-file`, formatting, external changes), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
+| File / format / paste (Plan F) design | docs/design/06-file-format-paste.md |
+| Next work | Plans A–F are DONE — **Phase 2 complete** (source / live preview / WYSIWYG editing + structured transforms + formatting + files + rich paste); Phase 3 proceeds per the owner's Plan G (docs/superpowers/plans/2026-12-31-rmark-pdf-export.md, spec: docs/superpowers/specs/2026-12-31-rmark-phase3-design.md), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
@@ -149,3 +154,6 @@ Read the matching file BEFORE working in an area:
   listener 拦不住 keymap 已绑定的 Tab。改 Tab 语义两线都要跑各自的同名
   测试（xilem `tab_in_list_item_indents_and_widget_keeps_focus` / gpui
   `tab_in_list_item_indents_and_view_keeps_focus`）。
+- 自己保存后的 notify 事件要走抑制窗口（echo 规则：重读文件与
+  last_written 相同则吞掉）。
+- CFHTML 剥包络只认 StartFragment/EndFragment（无信封 → 去 head）。

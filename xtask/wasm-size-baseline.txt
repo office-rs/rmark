@@ -10,5 +10,11 @@
 # markup5ever_rcdom), +503,563 B / +8.3%, still 68% of the rword budget;
 # /view stays free of it (its +5.7 KB is codegen shift). Both artifacts
 # rebuilt clean, numbers via `wasm-size --record`.
-full 6588170
-view 6063515
+# 2026-12-31 (Plan F task 9, Phase 2 closeout): re-baselined after tasks
+# 2–8 landed — the editing face (feature `editing`) now carries the format
+# module + three-way merge (full +523 B; still 68.0% of budget), and /view
+# picked up +136 B of codegen shift from the un-gated
+# handlePaste(text, html) bridge signature. Both artifacts rebuilt clean,
+# numbers via `wasm-size --record`.
+full 6588693
+view 6063651

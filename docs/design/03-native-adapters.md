@@ -43,6 +43,20 @@ rmark-xilem-app           rmark-gpui-app（参考宿主，仅 UI 策略）
 - 拖选越界：`ctx.capture_pointer()` 让 Move/Up 在松开前持续送达。
 - 零尺寸守卫：父容器给 <1px 时不更新内核视口（保留上次尺寸）。
 
+## WakeHub：后台线程到事件循环的唤醒（Plan F，G-1/G-6）
+
+xilem 线的适配 pin 藏掉了 winit 的 `EventLoopProxy`——宿主拿不到代理，
+而 `needs_frame` 只能在触碰点内表达"很快要一帧"，带不了**不定时的**
+外部触发：watcher 的回调在轮询线程上随时到来。Plan F 给
+`rmark-xilem-view` 加了 `WakeHub` / `wake_hub` 面：宿主 `WakeHub::new()`
+后经 `markdown(…).wake_hub(hub)` 交给视图，视图 `build` 时把
+`Arc<dyn RawProxy>` 加自己的 id path 装进 hub；此后任何线程调
+`hub.wake()` 都沿代理向该视图发 `MarkdownWidgetAction::Wake` → 下一轮
+app_logic rerun。事件循环退出后 hub 变惰性（`wake` 返回 false）。两个
+消费方（都在 xilem 宿主）：watcher 轮询线程（外部修改流）与自动保存
+心跳线程（`spawn_heartbeat`：armed 时每 500 ms wake 一次）。gpui 线不
+需要它——宿主拿得到 `cx`，心跳经 `cx.spawn` + `timer` 自行唤醒。
+
 ## gpui 线：两半 PaintSink + 直接 Entity
 
 `rmark-gpui-view`（crates/gpui-view）：
