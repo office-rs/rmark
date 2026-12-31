@@ -1,0 +1,19 @@
+# rmark-file — byte-faithful file IO plus the debounce / autosave / reload /
+# watch policies of Plan F (spec appendix G-1). Layer 7. On wasm this crate
+# builds only its pure-policy surface: the fs/notify code below is
+# native-gated, and the browser SDK's `./file` entry owns real IO there.
+[package]
+name = "rmark-file"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Byte-exact markdown file IO, debounce, autosave and watch policy."
+
+[dependencies]
+# FileDoc.eol and the dominant-line-ending judgment come from the data layer.
+rmark-doc.workspace = true
+
+# File watching (appendix G-1): notify never enters the wasm dependency
+# graph — wasm builds the pure-policy modules only.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+notify.workspace = true

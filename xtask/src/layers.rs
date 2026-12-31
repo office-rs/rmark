@@ -108,6 +108,9 @@ pub const FORBIDDEN_DEPS: &[(&str, &str)] = &[
     ("rmark-gpui-view", "pulldown-cmark"),
     ("rmark-xilem-app", "rmark-layout"),
     ("rmark-gpui-app", "rmark-layout"),
+    // File policy (appendix G-7): file IO and watch policy never reach the
+    // layout stack.
+    ("rmark-file", "rmark-layout"),
 ];
 
 /// One workspace member and its edges to other workspace members.

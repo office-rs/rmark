@@ -18,6 +18,10 @@ members = [
     # in the native sweep (spec appendix C-11).
     "crates/wasm-digest",
     "crates/web-view",
+    # File line (Plan F, appendix G-1): byte-faithful IO plus the debounce /
+    # autosave / reload / watch policies. Native-only fs/notify; the wasm
+    # build is a valid policy shell (browsers have no file watching).
+    "crates/file",
     # Native adapter line (Plan C, spec §5.13 + appendix D). gpui two stay
     # out of the Linux CI sweep (x11/wayland system libs); the windows-only
     # `adapter-lines` job covers them.
@@ -108,6 +112,9 @@ dpi = "0.1"
 # lines with the `text` default feature only (the other features are
 # optional and unused); pure Rust, compiles to wasm32.
 similar = "2"
+# File watching (appendix G-1): `recommended_watcher` on the file's parent
+# directory. Native targets only — the wasm shell never builds it.
+notify = "6"
 
 # Workspace members (path deps; keys match package names).
 rmark-corpus = { path = "crates/corpus" }
@@ -126,6 +133,7 @@ rmark-renderer = { path = "crates/renderer" }
 # their own `editing` feature.
 rmark-component = { path = "crates/component", default-features = false }
 rmark-export = { path = "crates/export" }
+rmark-file = { path = "crates/file" }
 rmark-xilem-view = { path = "crates/xilem-view" }
 rmark-xilem-app = { path = "crates/xilem-app" }
 rmark-gpui-view = { path = "crates/gpui-view" }
