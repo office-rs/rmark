@@ -179,11 +179,57 @@ export interface RmarkEditorApi {
 }
 
 /**
+ * Options for one PDF export (Plan G). Every field optional — the wasm
+ * side applies its defaults (A4, 96/72/96/72 margins, the light theme,
+ * page numbers on, no title). `embedImages` is SDK-side only and never
+ * reaches the wasm surface.
+ */
+export interface PdfOptions {
+  /** `'a4' | 'letter'` or an explicit size in px at 96 dpi. */
+  pageSize?: 'a4' | 'letter' | { width: number; height: number };
+  /** Per-field overlay over the kernel defaults (96 top/bottom, 72 sides). */
+  margins?: Partial<{ top: number; right: number; bottom: number; left: number }>;
+  /** The theme the pages lay and render with. Default 'light'. */
+  theme?: 'light' | 'dark';
+  /** The `n / total` footer on every page. Default true. */
+  pageNumbers?: boolean;
+  /** The PDF `/Title` metadata (never any date field). */
+  title?: string;
+  /** Fetch + deliver the document's images before exporting so they
+   * embed (default true). `false` skips the prefetch and exports with
+   * whatever the instance already holds (a CPU instance holds nothing). */
+  embedImages?: boolean;
+}
+
+/**
+ * The PDF export surface (Plan G) — the full entry only; the /view
+ * entry's types never name it (its wasm build has no exportPdf).
+ */
+export interface RmarkExportApi {
+  /**
+   * Export the instance's current source as PDF bytes. Resolves with the
+   * raw file (saving/downloading it is the host's business). Throws
+   * without registered fonts — set them up first (the `fonts` /
+   * `fontSlices` init options, or `registerFont`).
+   */
+  exportPdf(opts?: PdfOptions): Promise<Uint8Array>;
+}
+
+/**
+ * The full-entry instance type — `Rmark` plus the export surface. What
+ * `Rmark.init` resolves to in the full entry (the /view entry resolves
+ * to plain `Rmark`).
+ */
+export declare class RmarkExporter extends Rmark implements RmarkExportApi {
+  exportPdf(opts?: PdfOptions): Promise<Uint8Array>;
+}
+
+/**
  * The editable instance type — what an `editable: true` init resolves to.
  * The members mirror `RmarkEditorApi` (a declare class carries no
- * implementation; the SDK's instance provides them).
+ * implementation; the SDK's instance provides them). Full entry only.
  */
-export declare class RmarkEditor extends Rmark implements RmarkEditorApi {
+export declare class RmarkEditor extends RmarkExporter implements RmarkEditorApi {
   setEditable(on: boolean): boolean;
   undo(): boolean;
   redo(): boolean;

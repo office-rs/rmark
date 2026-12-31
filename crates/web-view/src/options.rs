@@ -297,6 +297,118 @@ pub fn format_state_json(fs: &FormatState) -> String {
     serde_json::to_string(&wire).expect("format state wire serializes")
 }
 
+// ---- PDF export options (Plan G task 5) ----
+//
+// These reference `rmark-export/pdf-export` types, so they exist only
+// with the feature — the /view build (`--no-default-features`) drops
+// them along with the whole export surface. Native tests run with the
+// default feature set and pin the JS vocabulary before the wasm build
+// runs.
+
+/// `pageSize` on the wire: a named size or a `{width, height}` object
+/// (both in px at 96 dpi).
+#[cfg(feature = "pdf-export")]
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum PdfPageSizeWire {
+    Named(String),
+    Custom { width: f32, height: f32 },
+}
+
+/// The optional `margins` object: every present key overlays just that
+/// field over the kernel defaults.
+#[cfg(feature = "pdf-export")]
+#[derive(serde::Deserialize, Default)]
+struct PdfMarginsWire {
+    top: Option<f32>,
+    right: Option<f32>,
+    bottom: Option<f32>,
+    left: Option<f32>,
+}
+
+/// The `exportPdf` options object (camelCase). Every field optional;
+/// omitted fields keep the wasm-side defaults.
+#[cfg(feature = "pdf-export")]
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct PdfOptionsWire {
+    page_size: Option<PdfPageSizeWire>,
+    margins: Option<PdfMarginsWire>,
+    theme: Option<String>,
+    page_numbers: Option<bool>,
+    title: Option<String>,
+}
+
+/// The `exportPdf` options vocabulary → the kernel's
+/// [`rmark_export::PdfOptions`]. Defaults: A4, the kernel margins
+/// (96/72/96/72), the light theme, page numbers on, no title. Broken
+/// JSON, bad leaf types and unknown names are Errs — never partial
+/// options. `embedImages` never reaches this surface (it is the SDK's
+/// prefetch switch; the export engine's image map is whatever the host
+/// `provideImage`d).
+#[cfg(feature = "pdf-export")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn parse_pdf_options(json: Option<&str>) -> Result<rmark_export::PdfOptions, String> {
+    let wire: PdfOptionsWire = match json {
+        None | Some("") => PdfOptionsWire::default(),
+        Some(text) => {
+            serde_json::from_str(text).map_err(|e| format!("invalid pdf options: {e}"))?
+        }
+    };
+    let size = match wire.page_size {
+        None => rmark_layout::PageSize::A4,
+        Some(PdfPageSizeWire::Named(name)) => match name.as_str() {
+            "a4" => rmark_layout::PageSize::A4,
+            "letter" => rmark_layout::PageSize::Letter,
+            other => {
+                return Err(format!(
+                    "invalid pdf options: unknown pageSize \"{other}\" \
+                     (expected \"a4\" | \"letter\" | {{\"width\", \"height\"}})"
+                ));
+            }
+        },
+        Some(PdfPageSizeWire::Custom { width, height }) => {
+            rmark_layout::PageSize::Custom(width, height)
+        }
+    };
+    let mut margins = rmark_layout::Margins::default();
+    if let Some(m) = wire.margins {
+        if let Some(v) = m.top {
+            margins.top = v;
+        }
+        if let Some(v) = m.right {
+            margins.right = v;
+        }
+        if let Some(v) = m.bottom {
+            margins.bottom = v;
+        }
+        if let Some(v) = m.left {
+            margins.left = v;
+        }
+    }
+    let theme = match wire.theme.as_deref() {
+        None | Some("light") => Theme::light(),
+        Some("dark") => Theme::dark(),
+        Some(other) => {
+            return Err(format!(
+                "invalid pdf options: unknown theme \"{other}\" (expected \"light\" | \"dark\")"
+            ));
+        }
+    };
+    Ok(rmark_export::PdfOptions {
+        spec: rmark_layout::PageSpec { size, margins },
+        theme,
+        // The web surface pins the shared GFM parse set.
+        parse: rmark_parser::ParseOptions::default(),
+        page_numbers: wire.page_numbers.unwrap_or(true),
+        title: wire.title,
+        // Embedded: the engine embeds whatever images the host provided;
+        // urls it never received draw placeholders (with an
+        // engine-internal warning this surface drops).
+        images: rmark_export::ImagePolicy::Embedded,
+    })
+}
+
 #[cfg(test)]
 #[path = "options_tests.rs"]
 mod options_tests;

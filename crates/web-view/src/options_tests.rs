@@ -146,6 +146,78 @@ fn parse_mode_live_preview() {
     );
 }
 
+/// The PDF-export options parser exists only with the feature (its type —
+/// `rmark_export::PdfOptions` — is a `pdf-export` export).
+#[cfg(feature = "pdf-export")]
+mod pdf_options {
+    use super::*;
+    use rmark_layout::{Margins, PageSize};
+    use rmark_parser::ParseOptions;
+
+    #[test]
+    fn parse_pdf_options_defaults_and_fields() {
+        // Defaults: A4, the kernel margins (96/72/96/72), light, page
+        // numbers on, no title, default parse, embedded images.
+        for json in [None, Some("{}")] {
+            let o = parse_pdf_options(json).unwrap();
+            assert_eq!(o.spec.size, PageSize::A4);
+            assert_eq!(o.spec.margins, Margins::default());
+            assert_eq!(o.theme, Theme::light());
+            assert!(o.page_numbers);
+            assert_eq!(o.title, None);
+            assert_eq!(o.parse, ParseOptions::default());
+            assert_eq!(o.images, rmark_export::ImagePolicy::Embedded);
+        }
+
+        // Named page size + a partial margins object: only `left` moves.
+        let o = parse_pdf_options(Some(r#"{"pageSize":"letter","margins":{"left":40}}"#)).unwrap();
+        assert_eq!(o.spec.size, PageSize::Letter);
+        assert_eq!(
+            o.spec.margins,
+            Margins {
+                top: 96.0,
+                right: 72.0,
+                bottom: 96.0,
+                left: 40.0
+            }
+        );
+
+        // A custom size object rides through.
+        let o = parse_pdf_options(Some(r#"{"pageSize":{"width":500,"height":700}}"#)).unwrap();
+        assert_eq!(o.spec.size, PageSize::Custom(500.0, 700.0));
+
+        // The scalar fields.
+        let o = parse_pdf_options(Some(r#"{"pageNumbers":false}"#)).unwrap();
+        assert!(!o.page_numbers);
+        let o = parse_pdf_options(Some(r#"{"theme":"dark"}"#)).unwrap();
+        assert_eq!(o.theme, Theme::dark());
+        let o = parse_pdf_options(Some(r#"{"title":"My Doc"}"#)).unwrap();
+        assert_eq!(o.title.as_deref(), Some("My Doc"));
+    }
+
+    #[test]
+    fn invalid_json_is_err() {
+        // Broken JSON never half-parses.
+        assert!(parse_pdf_options(Some("{bad")).is_err());
+        // Bad leaf types are Errs.
+        assert!(
+            parse_pdf_options(Some(r#"{"pageSize":42}"#)).is_err(),
+            "pageSize must be a name or a width/height object"
+        );
+        assert!(
+            parse_pdf_options(Some(r#"{"pageNumbers":"yes"}"#)).is_err(),
+            "pageNumbers must be a boolean"
+        );
+        assert!(
+            parse_pdf_options(Some(r#"{"margins":{"left":"40"}}"#)).is_err(),
+            "margin fields must be numbers"
+        );
+        // Unknown names are Errs, not silent defaults.
+        assert!(parse_pdf_options(Some(r#"{"pageSize":"a5"}"#)).is_err());
+        assert!(parse_pdf_options(Some(r#"{"theme":"sepia"}"#)).is_err());
+    }
+}
+
 /// The editing helpers exist only with the feature (their types —
 /// `Transform` / `FormatState` — are `rmark-component/editing` exports).
 #[cfg(feature = "editing")]
