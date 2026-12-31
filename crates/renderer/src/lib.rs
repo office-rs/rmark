@@ -2,11 +2,21 @@
 //! layout with the chrome (selection, scrollbar, link hover) living here
 //! (spec §5.5).
 
+// The unit tests address this crate by name (page_tests.rs); mounting the
+// shared golden support requires the same handle.
+#[cfg(test)]
+extern crate self as rmark_renderer;
+
 pub mod blocks;
 pub mod chrome;
+pub mod page;
 pub mod scene;
 pub mod types;
 
+#[cfg(feature = "test-support")]
+pub mod scene_fold;
+
+pub use page::{page_viewport, render_page};
 pub use scene::build_scene;
 pub use types::{Chrome, PreeditChrome, ScrollbarState, Viewport};
 
@@ -61,3 +71,15 @@ pub fn code_color(theme: &Theme, class: StyleClass) -> rmark_theme::Color {
         StyleClass::Variable => c.variable,
     }
 }
+
+// The shared golden support, mounted once for the crate's unit tests
+// (`page_tests.rs`); the integration tests mount the same file.
+#[cfg(test)]
+mod tests {
+    #[path = "../../tests/support/mod.rs"]
+    pub mod support;
+}
+
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod page_tests;

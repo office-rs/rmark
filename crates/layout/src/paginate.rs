@@ -145,13 +145,18 @@ pub enum PaginateWarning {
 /// The whole document's page slices. `page_width` / `page_height` are the
 /// full paper sizes (content plus margins — ruling P3, consumed by the
 /// per-page viewport of the renderer); `content_width` repeats the spec's
-/// content width the document must have been laid at.
+/// content width the document must have been laid at; `margins` repeats
+/// the spec's margins (ruling P17) so page-scene consumers derive every
+/// page-local coordinate from the paginated layout alone — no `PageSpec`
+/// parameter downstream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaginatedLayout {
     pub pages: Vec<PageSlice>,
     pub content_width: f32,
     pub page_width: f32,
     pub page_height: f32,
+    /// The spec's page margins, stored at paginate time.
+    pub margins: Margins,
     pub warnings: Vec<PaginateWarning>,
 }
 
@@ -420,6 +425,7 @@ pub fn paginate(layout: &DocumentLayout, spec: &PageSpec, _theme: &Theme) -> Pag
             content_width,
             page_width,
             page_height,
+            margins: spec.margins,
             warnings,
         };
     }
@@ -546,6 +552,7 @@ pub fn paginate(layout: &DocumentLayout, spec: &PageSpec, _theme: &Theme) -> Pag
         content_width,
         page_width,
         page_height,
+        margins: spec.margins,
         warnings,
     }
 }

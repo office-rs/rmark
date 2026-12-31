@@ -55,34 +55,76 @@ pub(crate) fn draw_visible_blocks(
     let bottom = ctx.viewport.scroll_y + ctx.viewport.height;
     for block in &layout.blocks {
         if block.rect.y1 > ctx.viewport.scroll_y && block.rect.y0 < bottom {
-            draw_block(p, ctx, block, false);
+            draw_block(p, ctx, block, false, None);
         }
     }
 }
 
-fn draw_block(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, block: &LaidBlock, in_quote: bool) {
+/// Whether a piece lies entirely outside the clip's y range and must skip
+/// (ruling P15's glyph-level skip: page scenes carry only their slice's
+/// glyphs). `None` clips draw whole. Exact float comparisons — the
+/// paginator's piece rects chain exactly at cut points, so no epsilon is
+/// needed.
+fn outside_y(clip: Option<kurbo::Rect>, rect: Rect) -> bool {
+    match clip {
+        None => false,
+        Some(clip) => clip.y1 <= f64::from(rect.y0) || clip.y0 >= f64::from(rect.y1),
+    }
+}
+
+/// Draw one laid block. `clip` is the visited piece's y range in document
+/// coordinates (the `SliceItem` range when the caller renders one page of
+/// a split block); `None` draws the block whole — the screen path's
+/// behavior, unchanged. Line-level draws (text lines, code lines, table
+/// rows, list items, quote children) SKIP pieces outside the clip's y
+/// range; block-level fills (code background, quote border) still draw for
+/// the visiting piece and are cut visually by the caller's per-item clip.
+///
+/// The `dy` offset the task brief sketched is deliberately dropped: the
+/// page translation rides the `DrawCtx` viewport (ruling P15/P17), and the
+/// only other y-shifting caller (SourceBlock below) already shifts via a
+/// local viewport — no caller needs an extra offset. The pre-existing
+/// `in_quote` parameter stays: quote children pick their text color by it.
+pub(crate) fn draw_block(
+    p: &mut Painter<'_>,
+    ctx: &DrawCtx<'_>,
+    block: &LaidBlock,
+    in_quote: bool,
+    clip: Option<kurbo::Rect>,
+) {
+    // A block entirely outside the clip's y band paints nothing, its
+    // nested fills included.
+    if outside_y(clip, block.rect) {
+        return;
+    }
     match &block.content {
-        BlockContent::Paragraph(text) => draw_text_block(p, ctx, text, in_quote, None),
-        BlockContent::Heading { text, .. } => draw_text_block(p, ctx, text, in_quote, None),
-        BlockContent::Code(code) => draw_code_like(p, ctx, &code.rect, &code.lines, None),
+        BlockContent::Paragraph(text) => draw_text_block(p, ctx, text, in_quote, None, clip),
+        BlockContent::Heading { text, .. } => draw_text_block(p, ctx, text, in_quote, None, clip),
+        BlockContent::Code(code) => draw_code_like(p, ctx, &code.rect, &code.lines, None, clip),
         BlockContent::Html(code) => {
             // Raw html renders dimmed (spec §5.9).
             let muted = ctx.color(|t| t.colors.muted);
-            draw_code_like(p, ctx, &code.rect, &code.lines, Some(muted));
+            draw_code_like(p, ctx, &code.rect, &code.lines, Some(muted), clip);
         }
         BlockContent::List(list) => {
             let muted = ctx.color(|t| t.colors.muted);
             for marker in &list.markers {
+                if outside_y(clip, marker.rect) {
+                    continue;
+                }
                 draw_line_glyphs(p, ctx, marker, Some(muted), false);
             }
             for (i, checkbox) in list.checkboxes.iter().enumerate() {
                 if let Some(rect) = checkbox {
+                    if outside_y(clip, *rect) {
+                        continue;
+                    }
                     let checked = list.checkbox_checked.get(i).copied().unwrap_or(false);
                     draw_checkbox(p, ctx, *rect, checked);
                 }
             }
             for item in &list.items {
-                draw_block(p, ctx, item, in_quote);
+                draw_block(p, ctx, item, in_quote, clip);
             }
         }
         BlockContent::Quote { border, children } => {
@@ -91,7 +133,7 @@ fn draw_block(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, block: &LaidBlock, in_quot
                 p.fill_rect(ctx.rect(*border), ctx.color(|t| t.colors.quote_border));
             }
             for child in children {
-                draw_block(p, ctx, child, true);
+                draw_block(p, ctx, child, true, clip);
             }
         }
         BlockContent::SourceBlock(children) => {
@@ -99,7 +141,9 @@ fn draw_block(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, block: &LaidBlock, in_quot
             // but carry a local y (top = 0); shift the draw context's
             // scroll origin by the block's top edge so they paint at the
             // block's document position, through the SAME plain-line path
-            // source-mode blocks draw with.
+            // source-mode blocks draw with. Source blocks never split, so
+            // the clip is None in practice; shift it into the block's
+            // local coordinates anyway for correctness.
             let local = crate::Viewport {
                 scroll_y: ctx.viewport.scroll_y - block.rect.y0,
                 ..*ctx.viewport
@@ -110,11 +154,19 @@ fn draw_block(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, block: &LaidBlock, in_quot
                 chrome: ctx.chrome,
                 images: ctx.images,
             };
+            let local_clip = clip.map(|c| {
+                kurbo::Rect::new(
+                    c.x0,
+                    c.y0 - f64::from(block.rect.y0),
+                    c.x1,
+                    c.y1 - f64::from(block.rect.y0),
+                )
+            });
             for child in children {
-                draw_block(p, &local_ctx, child, false);
+                draw_block(p, &local_ctx, child, false, local_clip);
             }
         }
-        BlockContent::Table(table) => draw_table(p, ctx, table),
+        BlockContent::Table(table) => draw_table(p, ctx, table, clip),
         BlockContent::Rule { line } => {
             p.fill_rect(ctx.rect(*line), ctx.color(|t| t.colors.hr));
         }
@@ -124,18 +176,28 @@ fn draw_block(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, block: &LaidBlock, in_quot
         } => {
             let muted = ctx.color(|t| t.colors.muted);
             if let Some(marker) = marker {
-                draw_line_glyphs(p, ctx, marker, Some(muted), false);
+                if !outside_y(clip, marker.rect) {
+                    draw_line_glyphs(p, ctx, marker, Some(muted), false);
+                }
             }
             for child in children {
-                draw_block(p, ctx, child, false);
+                draw_block(p, ctx, child, false, clip);
             }
         }
         BlockContent::Hidden | BlockContent::Pending => {}
     }
 }
 
-fn draw_table(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, table: &rmark_layout::TableLayout) {
+fn draw_table(
+    p: &mut Painter<'_>,
+    ctx: &DrawCtx<'_>,
+    table: &rmark_layout::TableLayout,
+    clip: Option<kurbo::Rect>,
+) {
     for row in &table.rows {
+        if outside_y(clip, row.rect) {
+            continue;
+        }
         if row.is_head {
             p.fill_rect(ctx.rect(row.rect), ctx.color(|t| t.colors.table_header_bg));
         }
@@ -150,21 +212,26 @@ fn draw_table(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, table: &rmark_layout::Tabl
             .draw();
         }
         for cell in &row.cells {
-            draw_block(p, ctx, cell, false);
+            draw_block(p, ctx, cell, false, clip);
         }
     }
 }
 
 /// A paragraph/heading body: cell backgrounds, underlines, strikes, then
-/// glyphs.
+/// glyphs. Lines outside the clip's y range skip whole (cells, underlines,
+/// strikes and glyphs ride their line).
 fn draw_text_block(
     p: &mut Painter<'_>,
     ctx: &DrawCtx<'_>,
     text: &TextBlock,
     in_quote: bool,
     color_override: Option<peniko::Color>,
+    clip: Option<kurbo::Rect>,
 ) {
     for line in &text.lines {
+        if outside_y(clip, line.rect) {
+            continue;
+        }
         for cell in &line.cells {
             if cell.style.code {
                 draw_code_cell_bg(p, ctx, line, cell);
@@ -337,13 +404,16 @@ pub(crate) fn draw_caret(p: &mut Painter<'_>, ctx: &DrawCtx<'_>, at: &Rect) {
 }
 
 /// A code block / shown html block: rounded background, content clip, then
-/// the lines (never wrapped, so one pass per line).
+/// the lines (never wrapped, so one pass per line). Lines outside the
+/// clip's y range skip; the background still paints for the visiting piece
+/// (the caller's per-item clip cuts it at the page edge).
 fn draw_code_like(
     p: &mut Painter<'_>,
     ctx: &DrawCtx<'_>,
     rect: &Rect,
     lines: &[PlacedLine],
     color_override: Option<peniko::Color>,
+    clip: Option<kurbo::Rect>,
 ) {
     let radius = f64::from(ctx.theme.spacing.code_block_radius);
     let outer = ctx.rect(*rect);
@@ -354,6 +424,9 @@ fn draw_code_like(
     .draw();
     p.push_fill_clip(outer);
     for line in lines {
+        if outside_y(clip, line.rect) {
+            continue;
+        }
         draw_line_glyphs(p, ctx, line, color_override, false);
     }
     p.pop_clip();
