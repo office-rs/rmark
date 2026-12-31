@@ -13,6 +13,8 @@
 //! `rmark-file` policies is unix-epoch milliseconds from one clock
 //! ([`epoch_ms`]).
 
+use std::future::Future;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,6 +66,63 @@ pub fn abbreviate(path: &Path) -> String {
     }
 }
 
+/// The status bar's selection character count. The host's `source` mirror
+/// holds the OPEN-time text while the component's selection offsets move
+/// with the edited text — any range that no longer slices the mirror
+/// cleanly (out of bounds, or straddling a multi-byte char, the live
+/// acceptance crash) counts as zero instead of panicking.
+pub fn selection_len(source: &str, sel: Option<Range<usize>>) -> usize {
+    sel.filter(|range| {
+        range.end <= source.len()
+            && source.is_char_boundary(range.start)
+            && source.is_char_boundary(range.end)
+    })
+    .map(|range| source[range].chars().count())
+    .unwrap_or(0)
+}
+
+/// A dialog result still in flight: the worker thread parks the outcome
+/// and wakes the loop; `pump` collects it on the next rerun. With
+/// `T = Option<P>` (the picker's own cancelled-vs-picked answer), an EMPTY
+/// slot means still running, `Some(None)` = cancelled, `Some(Some(p))` =
+/// picked.
+pub(crate) type DialogSlot<T> = Arc<Mutex<Option<T>>>;
+
+/// Run `future` on a worker thread and park its result in a slot (fix
+/// round 3): the UI thread must never enter a modal dialog loop — a modal
+/// IFileDialog/TaskDialog on the dispatching thread wedges the whole event
+/// loop until user input. rfd's async dialogs run their own thread; the
+/// worker just awaits the future and reports through [`WakeHub`].
+fn spawn_dialog<T: Send + 'static>(
+    wake: &WakeHub,
+    future: impl Future<Output = T> + Send + 'static,
+) -> DialogSlot<T> {
+    let slot: DialogSlot<T> = Arc::new(Mutex::new(None));
+    let worker_slot = Arc::clone(&slot);
+    let wake = wake.clone();
+    std::thread::spawn(move || {
+        let result = pollster::block_on(future);
+        *worker_slot.lock().unwrap() = Some(result);
+        wake.wake();
+    });
+    slot
+}
+
+/// Collect a dialog slot: `Some(value)` = the dialog finished (the value
+/// is the worker's own answer, cancelled included), `None` = still running
+/// or nothing in flight (a running slot goes back into app state).
+fn collect_dialog<T>(slot: &mut Option<DialogSlot<T>>) -> Option<T> {
+    let current = slot.take()?;
+    let taken = current
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if taken.is_none() {
+        *slot = Some(current); // still running
+    }
+    taken
+}
+
 /// A save whose result is still in flight: the command closure wrote the
 /// component's text to disk and parked the outcome in `slot`; `finish_save`
 /// collects it on the next rerun. `adopt` promotes a save-as to the new
@@ -82,7 +141,7 @@ pub(crate) struct SaveAsTarget {
 }
 
 /// The three-way dialog's answer (Ruling 2).
-enum ConflictChoice {
+pub(crate) enum ConflictChoice {
     Reload,
     Keep,
     SaveAs,
@@ -95,16 +154,26 @@ pub(crate) type MergeOutcomeSlot = Arc<Mutex<Option<(ReloadOutcome, Option<Strin
 
 // ----- flows the toolbar drives -----
 
-/// 打开: dialog → `rmark_file::read` → load command + fresh session and
-/// watcher. The read's BOM/EOL live in the session's `FileDoc`; the text
-/// the component receives has the BOM already stripped.
+/// 打开: async dialog (worker thread — the UI thread never enters a modal
+/// loop) → on collection, `rmark_file::read` → load command + fresh
+/// session and watcher. The read's BOM/EOL live in the session's
+/// `FileDoc`; the text the component receives has the BOM already
+/// stripped.
 pub fn do_open(app: &mut AppState) {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Markdown", &["md", "markdown"])
-        .pick_file()
-    else {
+    // One pick at a time; ignore re-clicks while a dialog is up.
+    if app.pending_pick.is_some() {
         return;
-    };
+    }
+    let future = rfd::AsyncFileDialog::new()
+        .add_filter("Markdown", &["md", "markdown"])
+        .pick_file();
+    app.pending_pick = Some(spawn_dialog(&app.wake, async move {
+        future.await.map(|handle| handle.path().to_path_buf())
+    }));
+}
+
+/// The collected 打开 answer: finish the open on the UI thread.
+fn finish_open(app: &mut AppState, path: PathBuf) {
     match rmark_file::read(&path) {
         Ok(doc) => {
             app.in_load = true;
@@ -125,10 +194,7 @@ pub fn do_open(app: &mut AppState) {
 /// 保存: write the component's current text to the session path; without
 /// a session this is save-as (Ruling 7).
 pub fn do_save(app: &mut AppState) {
-    let target = app
-        .file
-        .as_ref()
-        .map(|doc| (doc.path.clone(), doc.bom));
+    let target = app.file.as_ref().map(|doc| (doc.path.clone(), doc.bom));
     if let Some((path, bom)) = target {
         start_write(app, path, bom, false, None);
     } else {
@@ -136,22 +202,31 @@ pub fn do_save(app: &mut AppState) {
     }
 }
 
-/// 另存为: dialog → write the component's text to the picked path (BOM
-/// carried over from the loaded file) → adopt the new session on success.
+/// 另存为: async dialog (worker thread) → on collection, write the
+/// component's text to the picked path (BOM carried over from the loaded
+/// file) → adopt the new session on success.
 pub fn do_save_as(app: &mut AppState) {
+    // One save-as dialog at a time.
+    if app.pending_save_as.is_some() {
+        return;
+    }
     let default_name = app
         .file
         .as_ref()
         .and_then(|doc| doc.path.file_name())
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "untitled.md".to_string());
-    let Some(path) = rfd::FileDialog::new()
+    let future = rfd::AsyncFileDialog::new()
         .add_filter("Markdown", &["md", "markdown"])
         .set_file_name(&default_name)
-        .save_file()
-    else {
-        return;
-    };
+        .save_file();
+    app.pending_save_as = Some(spawn_dialog(&app.wake, async move {
+        future.await.map(|handle| handle.path().to_path_buf())
+    }));
+}
+
+/// The collected 另存为 answer: finish the save-as on the UI thread.
+fn finish_save_as(app: &mut AppState, path: PathBuf) {
     let bom = app.file.as_ref().map(|doc| doc.bom).unwrap_or(false);
     let adopt = SaveAsTarget {
         path: path.clone(),
@@ -174,6 +249,13 @@ pub fn pump(app: &mut AppState) {
             return; // slot re-armed; wait for the closure's rerun
         }
     }
+    // Cancelled pickers (`Some(None)`) just clear their slot.
+    if let Some(Some(path)) = collect_dialog(&mut app.pending_pick) {
+        finish_open(app, path);
+    }
+    if let Some(Some(path)) = collect_dialog(&mut app.pending_save_as) {
+        finish_save_as(app, path);
+    }
     if app.external_pending.swap(false, Ordering::Relaxed) {
         if app.pending_save.is_some() {
             // A write is still in flight (this pump started one): re-read
@@ -184,6 +266,7 @@ pub fn pump(app: &mut AppState) {
         }
     }
     collect_external_change(app);
+    collect_conflict_choice(app);
 }
 
 /// Mirror the autosave-arm flag for the heartbeat thread: armed exactly
@@ -313,9 +396,10 @@ fn adopt_session(app: &mut AppState, target: SaveAsTarget) {
 /// the file and asks the component to `reload_merge` it — the component's
 /// outcome (not the host's dirty mirror) decides the flow (Ruling 1).
 fn start_external_change(app: &mut AppState) {
-    // A dialog is already up for a previous external change; keep the
-    // flag set so the flow reruns after the user chose.
-    if app.await_merge {
+    // A merge outcome is pending, or the conflict dialog is still up on
+    // its worker thread: keep the flag set so the flow reruns after the
+    // current one settles.
+    if app.await_merge || app.pending_conflict.is_some() {
         app.external_pending.store(true, Ordering::Relaxed);
         return;
     }
@@ -387,18 +471,20 @@ fn collect_external_change(app: &mut AppState) {
             app.status = "外部修改：已合并".to_string();
         }
         // Overlapping/adjacent collisions: the component is untouched —
-        // the user decides (Ruling 2). Blocks the UI thread by design:
-        // we are on the event handler, never on the watcher thread.
-        ReloadOutcome::Conflict => conflict_dialog(app, doc),
+        // the user decides (Ruling 2). The dialog runs on a worker thread
+        // (fix round 3: never a modal loop on the UI thread); the doc
+        // stays parked in `external_doc` until the choice lands.
+        ReloadOutcome::Conflict => spawn_conflict_dialog(app),
     }
 }
 
 /// The three-way dialog (Ruling 2): rfd's `YesNoCancelCustom` with the
 /// three custom labels (workspace rfd enables `common-controls-v6`, so
-/// Windows renders a real TaskDialog with them). Cancel (Esc) defaults to
-/// keeping the local edits — the choice that loses nothing.
-fn conflict_dialog(app: &mut AppState, doc: FileDoc) {
-    let result = rfd::MessageDialog::new()
+/// Windows renders a real TaskDialog with them), shown through rfd's
+/// async API on a worker thread. Cancel (Esc) defaults to keeping the
+/// local edits — the choice that loses nothing.
+fn spawn_conflict_dialog(app: &mut AppState) {
+    let future = rfd::AsyncMessageDialog::new()
         .set_title("外部修改")
         .set_level(rfd::MessageLevel::Warning)
         .set_description(
@@ -413,15 +499,24 @@ fn conflict_dialog(app: &mut AppState, doc: FileDoc) {
             "另存为…".to_string(),
         ))
         .show();
-    let choice = match result {
-        rfd::MessageDialogResult::Custom(label) if label == "重新加载" => {
-            ConflictChoice::Reload
-        }
-        rfd::MessageDialogResult::Custom(label) if label == "另存为…" => {
-            ConflictChoice::SaveAs
-        }
+    app.pending_conflict = Some(spawn_dialog(&app.wake, async move {
         // “保留我的修改”、Cancel（Esc）、关闭对话框——都是保留本地。
-        _ => ConflictChoice::Keep,
+        match future.await {
+            rfd::MessageDialogResult::Custom(label) if label == "重新加载" => {
+                ConflictChoice::Reload
+            }
+            rfd::MessageDialogResult::Custom(label) if label == "另存为…" => {
+                ConflictChoice::SaveAs
+            }
+            _ => ConflictChoice::Keep,
+        }
+    }));
+}
+
+/// The collected conflict choice: apply it on the UI thread.
+fn apply_conflict_choice(app: &mut AppState, choice: ConflictChoice) {
+    let Some(doc) = app.external_doc.take() else {
+        return;
     };
     match choice {
         ConflictChoice::Reload => {
@@ -438,6 +533,15 @@ fn conflict_dialog(app: &mut AppState, doc: FileDoc) {
             app.status = "外部修改：已保留".to_string();
         }
         ConflictChoice::SaveAs => do_save_as(app),
+    }
+}
+
+/// The conflict dialog's worker thread answered: apply the choice. Until
+/// it lands, `external_doc` stays parked (and a second dialog is not
+/// spawned — `spawn_conflict_dialog` runs once per conflict).
+fn collect_conflict_choice(app: &mut AppState) {
+    if let Some(choice) = collect_dialog(&mut app.pending_conflict) {
+        apply_conflict_choice(app, choice);
     }
 }
 
@@ -479,3 +583,7 @@ pub fn spawn_heartbeat(armed: Arc<AtomicBool>, wake: WakeHub) {
         })
         .expect("heartbeat thread spawns");
 }
+
+#[cfg(test)]
+#[path = "file_session_tests.rs"]
+mod file_session_tests;

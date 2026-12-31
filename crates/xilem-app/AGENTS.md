@@ -34,7 +34,12 @@ toolbar (open/save/save-as/autosave toggle) ──► host::file_session
   the policy tolerates one stale trigger — a watcher event whose bytes
   equal `last_written` (what this host last wrote) is skipped as echo.
 - The watcher callback runs on the watcher's poll thread: flag + wake,
-  nothing else. Dialogs (rfd) run on the event handler only.
+  nothing else. Dialogs NEVER run on the UI thread (fix round 3): 打开 /
+  另存为 / the conflict dialog use rfd's async API, whose future is
+  awaited on a worker thread (`spawn_dialog` via `pollster::block_on`);
+  the result parks in a `DialogSlot` and the wake hub reruns the loop —
+  `pump` collects. A modal loop on the dispatching UI thread wedges the
+  whole app until user input (live-acceptance finding).
 - External changes: `component.reload_merge(text)` outcome decides —
   `Reloaded` silent reload ("外部修改：已重载"), `Merged` keeps dirty
   ("外部修改：已合并"), `Conflict` shows the three-way dialog

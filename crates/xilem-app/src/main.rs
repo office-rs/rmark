@@ -63,6 +63,14 @@ struct AppState {
     in_load: bool,
     /// A write (save/autosave/save-as) awaiting its result slot.
     pending_save: Option<file_session::PendingSave>,
+    /// The 打开 dialog running on its worker thread (fix round 3: the UI
+    /// thread never enters a modal loop). Empty slot = running, inner
+    /// `None` = cancelled, inner `Some(path)` = picked.
+    pending_pick: Option<file_session::DialogSlot<Option<PathBuf>>>,
+    /// Same for 另存为's destination picker.
+    pending_save_as: Option<file_session::DialogSlot<Option<PathBuf>>>,
+    /// Same for the external-change conflict dialog's choice.
+    pending_conflict: Option<file_session::DialogSlot<file_session::ConflictChoice>>,
     /// The externally read document behind the in-flight `reload_merge`.
     external_doc: Option<rmark_file::FileDoc>,
     /// The `reload_merge` outcome slot + wait marker (filled by the
@@ -162,12 +170,10 @@ fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
     })
     .on_outline_change(|app: &mut AppState, outline| app.outline = outline)
     .on_selection_change(|app: &mut AppState, sel| {
-        app.selection_len = sel
-            // Guard: `source` mirrors the open-time text; a selection from
-            // a longer edited text must not panic the count.
-            .filter(|range| range.end <= app.source.len())
-            .map(|range| app.source[range].chars().count())
-            .unwrap_or(0);
+        // The mirror holds open-time text; a stale range can be out of
+        // bounds or straddle a multi-byte char (the live acceptance crash)
+        // — `selection_len` refuses any range that no longer slices.
+        app.selection_len = file_session::selection_len(&app.source, sel);
     })
     .on_format_change(|app: &mut AppState, format| app.format = format)
     .on_link_click(|_app: &mut AppState, target| {
@@ -224,6 +230,9 @@ fn main() -> Result<(), xilem::winit::error::EventLoopError> {
         autosave_armed,
         in_load: true,
         pending_save: None,
+        pending_pick: None,
+        pending_save_as: None,
+        pending_conflict: None,
         external_doc: None,
         merge_outcome: None,
         await_merge: false,

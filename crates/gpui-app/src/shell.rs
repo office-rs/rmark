@@ -174,12 +174,17 @@ impl Shell {
             MarkdownGpuiEvent::CaretChanged(_) => { /* the caret dot is not host chrome yet */ }
             MarkdownGpuiEvent::OutlineChanged(outline) => self.outline = outline.clone(),
             MarkdownGpuiEvent::SelectionChanged(sel) => {
+                // The mirror holds open-time text; a stale range can be
+                // out of bounds or straddle a multi-byte char (the same
+                // live-acceptance crash class as the xilem host) — refuse
+                // any range that no longer slices the mirror.
                 self.selection_len = sel
                     .clone()
-                    // Guard: `source` mirrors the open-time text; a
-                    // selection from a longer edited text must not panic
-                    // the count.
-                    .filter(|range| range.end <= self.source.len())
+                    .filter(|range| {
+                        range.end <= self.source.len()
+                            && self.source.is_char_boundary(range.start)
+                            && self.source.is_char_boundary(range.end)
+                    })
                     .map(|range| self.source[range].chars().count())
                     .unwrap_or(0);
             }
