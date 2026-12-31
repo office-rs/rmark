@@ -250,3 +250,90 @@ fn execute_with_no_target_is_false_and_noop() {
     assert_eq!(c.revision(), revision, "a refused transform edits nothing");
     assert_eq!(c.source().text(), "");
 }
+
+// ----- explicit format (Plan F task 2, G-3) -----
+
+/// `format_block` targets exactly the caret's top-level block: the first
+/// table aligns, the paragraph and the second table keep their bytes, and
+/// the rendered digest — the G-3 invariant — does not move.
+#[test]
+fn format_block_aligns_only_the_caret_table_and_keeps_digest() {
+    let src = "|a|b|\n|-|:-:|\n|c|d|\n\nmid para\n\n|x|y|\n|-|-|\n|1|2|\n";
+    let mut c = editor(src);
+    c.set_viewport_size(800.0, 600.0);
+    let mut target = RecordingTarget { scenes: 0 };
+    c.render(&mut target);
+    let before = rmark_layout::layout_digest_visible(c.layout());
+
+    c.set_cursor(1); // inside the first table's header cell
+    assert!(c.format_block());
+    assert_eq!(
+        c.source().text(),
+        "| a   | b    |\n| --- | :--: |\n| c   | d    |\n\nmid para\n\n|x|y|\n|-|-|\n|1|2|\n",
+        "only the caret's own table moves"
+    );
+    assert_eq!(
+        rmark_layout::layout_digest_visible(c.layout()),
+        before,
+        "formatting must not move the rendered digest"
+    );
+}
+
+/// `format_document` aligns / unifies / normalizes everything and the
+/// whole pass is exactly one undo step.
+#[test]
+fn format_document_is_one_undo_step() {
+    let src = "|a|b|\n|-|:-:|\n|c|d|\n\n1. one\n1. two\n\n__bold__ text\n";
+    let mut c = editor(src);
+    assert!(c.format_document());
+    assert_eq!(
+        c.source().text(),
+        "| a   | b    |\n| --- | :--: |\n| c   | d    |\n\n1. one\n2. two\n\n**bold** text\n"
+    );
+    assert!(c.undo(), "the whole format pass is one undo group");
+    assert_eq!(c.source().text(), src);
+    assert!(!c.can_undo());
+}
+
+/// The G-3 invariant over every golden fixture: formatting changes
+/// whitespace and delimiters only, so the `Rendered` layout digest is
+/// identical before and after — on all of them.
+#[test]
+fn format_preserves_rendered_digest_on_every_golden_fixture() {
+    let dir = support::golden::golden_dir().join("fixtures");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("fixture dir readable")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 12, "the golden fixture set is pinned");
+    for name in names {
+        let text = std::fs::read_to_string(dir.join(&name)).expect("fixture text readable");
+        let mut c = editor(&text);
+        c.set_viewport_size(800.0, 600.0);
+        let mut target = RecordingTarget { scenes: 0 };
+        c.render(&mut target);
+        let before = rmark_layout::layout_digest_visible(c.layout());
+        c.format_document();
+        assert_eq!(
+            rmark_layout::layout_digest_visible(c.layout()),
+            before,
+            "{name}: formatting must not move the rendered digest"
+        );
+    }
+}
+
+/// CRLF documents keep CRLF: a format pass rewrites row content between
+/// the terminators and never the terminators themselves.
+#[test]
+fn crlf_table_rows_keep_crlf() {
+    let src = "|a|bb|\r\n|-|:-:|\r\n|ccc|d|\r\n";
+    let mut c = editor(src);
+    assert!(c.format_document());
+    assert_eq!(
+        c.source().text(),
+        "| a   | bb   |\r\n| --- | :--: |\r\n| ccc | d    |\r\n"
+    );
+}

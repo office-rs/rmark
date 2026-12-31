@@ -154,6 +154,60 @@ impl MarkdownComponent {
         )
     }
 
+    /// Explicit format pass over the caret's top-level block (Plan F G-3:
+    /// table alignment / list marker unification / emphasis delimiter
+    /// normalization, one rule set each behind `FormatOptions`). The caret
+    /// keeps its byte offset and the selection survives. Returns false —
+    /// touching nothing — when the component is not editable or the pass
+    /// yields no edits (already formatted).
+    pub fn format_block(&mut self) -> bool {
+        if self.editing.is_none() {
+            return false;
+        }
+        let caret = self.cursor();
+        let text = self.doc.text().to_owned();
+        let result = rmark_editor::format_block(
+            &self.doc,
+            &text,
+            caret,
+            rmark_editor::FormatOptions::default(),
+        );
+        self.apply_format_edits(result.edits, result.caret)
+    }
+
+    /// Explicit format pass over the whole document (Plan F G-3), applied
+    /// as one undo group. Same false-contract as [`Self::format_block`].
+    pub fn format_document(&mut self) -> bool {
+        if self.editing.is_none() {
+            return false;
+        }
+        let caret = self.cursor();
+        let text = self.doc.text().to_owned();
+        let edits =
+            rmark_editor::format_document(&self.doc, &text, rmark_editor::FormatOptions::default());
+        self.apply_format_edits(edits, caret)
+    }
+
+    /// Apply a format pass's edits as one closed undo group under
+    /// `GroupKind::Format` (never merges — one command, one undo unit).
+    /// The anchor is the selection bound that is not the caret, so the
+    /// selection survives the pass unchanged (formatting below the caret's
+    /// block start can still shift it; the component contract keeps the
+    /// offsets, not a text map).
+    fn apply_format_edits(&mut self, edits: Vec<TextEdit>, caret: usize) -> bool {
+        if edits.is_empty() {
+            return false;
+        }
+        let anchor = self.selection.as_ref().map(|sel| {
+            if sel.start == caret {
+                sel.end
+            } else {
+                sel.start
+            }
+        });
+        self.apply_group(edits, GroupKind::Format, caret, anchor)
+    }
+
     /// Apply a batch of edits as one closed undo group (Plan E task 1):
     /// `apply_edits` (all-or-nothing) → one history group → caret/anchor
     /// (POST-application coordinates; an anchor restores the selection) →

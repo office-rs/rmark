@@ -19,6 +19,7 @@
 
 use crate::block::{BlockContent, LaidBlock, TableLayout};
 use crate::document::DocumentLayout;
+use crate::inline::FlatText;
 use crate::text_block::TextBlock;
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
@@ -192,6 +193,74 @@ pub fn layout_digest(layout: &DocumentLayout) -> u64 {
         write_block(&mut d, block);
     }
     d.finish()
+}
+
+/// The digest of what an explicit format pass (spec appendix G-3) must not
+/// change: everything [`layout_digest`] folds, with the laid text's
+/// flat→source map and footnote backref offsets neutralized. Realignment
+/// and delimiter normalization move source offsets of visible text
+/// without touching a single painted glyph, so the pinned golden digest
+/// differs even when the rendering is byte-identical — compare with THIS
+/// across a format pass; [`layout_digest`] itself remains the golden
+/// instrument (this function never feeds a baseline).
+pub fn layout_digest_visible(layout: &DocumentLayout) -> u64 {
+    let mut copy = layout.clone();
+    neutralize_blocks(&mut copy.blocks);
+    layout_digest(&copy)
+}
+
+/// Zero every source-coordinate entry a format pass may legally shift:
+/// flat text's map source half, and footnote backref targets. Both sides
+/// of a before/after comparison get the same treatment, so only a real
+/// rendering difference (glyphs, geometry, styles) survives into the
+/// digest pair.
+fn neutralize_blocks(blocks: &mut [LaidBlock]) {
+    for block in blocks {
+        match &mut block.content {
+            BlockContent::Paragraph(text) | BlockContent::Heading { text, .. } => {
+                neutralize_text(text);
+            }
+            // Laid code / html lines fold flat coordinates only.
+            BlockContent::Code(_) | BlockContent::Html(_) => {}
+            BlockContent::List(list) => {
+                neutralize_blocks(&mut list.items);
+                neutralize_flat(&mut list.marker_flat);
+            }
+            BlockContent::Quote { children, .. } => neutralize_blocks(children),
+            BlockContent::Table(table) => {
+                for row in &mut table.rows {
+                    neutralize_blocks(&mut row.cells);
+                }
+            }
+            BlockContent::Footnote {
+                backref,
+                marker_flat,
+                children,
+                ..
+            } => {
+                *backref = None;
+                neutralize_flat(marker_flat);
+                neutralize_blocks(children);
+            }
+            BlockContent::SourceBlock(children) => neutralize_blocks(children),
+            BlockContent::Rule { .. }
+            | BlockContent::Image { .. }
+            | BlockContent::Hidden
+            | BlockContent::Pending => {}
+        }
+    }
+}
+
+/// Lines fold flat coordinates only; the flat text's map is the only
+/// source-coordinate carrier here.
+fn neutralize_text(text: &mut TextBlock) {
+    neutralize_flat(&mut text.flat);
+}
+
+fn neutralize_flat(text: &mut FlatText) {
+    for (_, source) in &mut text.map {
+        *source = 0;
+    }
 }
 
 fn write_block(d: &mut Digest, block: &LaidBlock) {

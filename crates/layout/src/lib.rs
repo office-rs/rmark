@@ -30,7 +30,7 @@ pub use inline::{flatten, flatten_source_line, FlatRun, FlatText};
 pub use place::{line_metrics, place_line, shape_flat, split_ranges, Cell, PlacedLine, StyledRun};
 pub use break_lines::break_lines;
 pub use block::{BlockContent, CodeBlockLayout, ImageLayout, LaidBlock, ListLayout, TableLayout};
-pub use digest::{layout_digest, Digest};
+pub use digest::{layout_digest, layout_digest_visible, Digest};
 pub use document::{layout_blocks_full, DocumentLayout};
 pub use text_block::{HitTest, TextBlock};
 pub use types::{FontRole, LayoutOptions, LinePlan, Mode, Rect, RunStyle};

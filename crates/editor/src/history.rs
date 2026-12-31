@@ -23,6 +23,12 @@ pub enum GroupKind {
     /// (`record_group`) and never merge with anything — one command, one
     /// undo unit.
     Transform,
+    /// An explicit format pass (Plan F G-3: `format_block` /
+    /// `format_document` — table alignment, list marker unification,
+    /// emphasis delimiter normalization). Like `Transform`: always a
+    /// whole-group record (`record_group`) and never merges with anything
+    /// — one command, one undo unit.
+    Format,
     Other,
 }
 
@@ -79,12 +85,13 @@ fn joins(open: &OpenGroup, inverse: &TextEdit, kind: GroupKind, now_ms: u64) -> 
             let del_end = del_start + inverse.text.len();
             del_end == open.caret_after || del_start == open.caret_after
         }
-        // Selection replace, paste, IME commit, transforms and everything
-        // else always open a fresh group (appendix E-6).
+        // Selection replace, paste, IME commit, transforms, format passes
+        // and everything else always open a fresh group (appendix E-6).
         GroupKind::Replace
         | GroupKind::Paste
         | GroupKind::ImeCommit
         | GroupKind::Transform
+        | GroupKind::Format
         | GroupKind::Other => false,
     }
 }

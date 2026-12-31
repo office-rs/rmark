@@ -7,8 +7,12 @@ mod history;
 mod motion;
 mod text_edit;
 
+pub mod format;
 pub mod transforms;
 
+pub use format::{
+    format_block, format_document, format_emphasis, format_list, format_table, FormatOptions,
+};
 pub use history::{Group, GroupKind, History};
 pub use motion::{
     line_end, line_start, nearest_visible, next_char, next_visible, next_word_start, prev_char,
