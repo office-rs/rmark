@@ -483,3 +483,15 @@ Phase 2 拆三份：**Plan D** 编辑内核 + 源码模式可编辑（三条适�
 | F-8 | 变换正确性用**表驱动测试**钉死：夹具文本 + 选区 → 精确的结果文本（字符串相等）+ "目标块之外的每个字节不变"性质；每个变换至少一例沿用已有风格（marker / 缩进 / tight）、一例嵌套 | §2 反目标："保存后用户没碰的字节变了" |
 | F-9 | 黄金摘要增加 `live-preview` 行（焦点 = 每个夹具首个段落的偏移 0）；`Rendered` / `Source` 基线不变 | §6.1 |
 | F-10 | 显式格式化（表格对齐、列表 marker 统一）与 HTML → markdown 粘贴留在 Plan F；Plan E 不碰 | 范围 |
+
+## 附录 G：Phase 2 收口决议（2026-12-31，写 Plan F 时对照 Plan E 落地后的接口核实后）
+
+| # | 决议 | 依据 |
+|---|---|---|
+| G-1 | **`rmark-file` 是原生适配器（第 7 层，`notify` 6 + std::fs）**：`FileDoc { path, bom: bool, eol: LineEnding, text }`，读时剥离 BOM、**原样**保留行尾与末尾换行；写时按 `bom`/`eol` 还原。`AutoSave`（防抖 + 以 `is_dirty()` 为准）与 `Watcher`（notify 事件 → 防抖 → 宿主回调）是纯策略对象，可脱机单测。Web 侧是 SDK 的 `./file` 入口（File System Access API，降级 `<input type=file>` / 下载），**无文件监听** | §5.11 "文件策略在宿主"；浏览器没有监听 |
+| G-2 | **外部修改 = 三方差分合并**：组件在 `load_source` / `reload` / `mark_saved` 时快照 `saved_text`；`reload_merge(new_text)` 用 `similar` 按行做两次差分——`saved→current`（本地改动）与 `saved→incoming`（外部改动），**两者都在 saved 坐标系里比对**（不依赖 History 追踪范围）：有重叠或相邻（1 行边距）→ `Conflict`，文本不动；否则把外部改动按累计行位移映射到 current 坐标，作为一个 undo 组施加，返回 `Merged`。不脏时直接 `reload` 返回 `Reloaded`。宿主据 `is_dirty()` 与 `ReloadOutcome` 决定：冲突 → 重新加载 / 保留（保存时覆盖）/ 另存 | §5.11 "干净 → 静默重载；脏 → 交宿主；非重叠自动合并原理上免费"——现在兑现 |
+| G-3 | **显式格式化** `rmark-editor::format`：`FormatOptions { tables, lists, emphasis }`（默认全开）。表格：每行统一为 `\| a \| b \|` 形态、单元格按列最大宽度补空格对齐、分隔行按对齐方式 `---` / `:--` / `--:` / `:-:` 补足同宽；列表：同一列表内 marker 统一为首项的字符、有序列表**顺序重编号**；强调：`__`→`**`、`_`→`*`。**不变量：格式化前后 `Rendered` 排版摘要相等**（只改空白与定界符，不改语义）。作用域：`format_block(at)` / `format_document()`；组件以 `GroupKind::Format` 一个 undo 组施加 | §4.4 "格式化是显式命令" |
+| G-4 | **HTML → markdown 粘贴**：新 crate `rmark-html`（第 2 层，与 parser 平级，零工作区依赖）：`to_markdown(html) -> String`，输出 CommonMark + GFM 表格，行尾 `\n`。实现基于 `html5ever` + `markup5ever_rcdom`（纯 Rust、可编译 wasm32），自写标签子集转换（p / h1–h6 / ul / ol / li / blockquote / pre>code（lang 取 `language-x`）/ code / strong,b / em,i / del,s / a[href] / img[src,alt] / br / hr / table 系列 / div,span 透明；其余取文本）。`ViewEvent::Paste { text, html: Option<String> }`；组件策略：`html` 存在且转换结果非空且 ≠ `text` → 用 markdown，否则用 `text`；行尾归一到文档主导行尾。feature `html-paste` 默认开；若 wasm 体积棘轮超标，默认改关并在 SDK 完整构建显式开 | §2 后期项 "`rmark-html`（粘贴 HTML → markdown）"；体积门 §3 |
+| G-5 | **原生剪贴板 HTML 读取**：Windows 下 `rmark-component::clipboard_html`（`clipboard-win` 5，`cfg(windows)`）读 `HTML Format` 并剥 CFHTML 包络（移植 rword `cfhtml`）；xilem 的 `ClipboardPaste` / gpui 的粘贴动词在转发前经此端口补 `html`；非 Windows 纯文本。Web：`paste` 事件读 `text/html`，`paste()` 方法经 `navigator.clipboard.read()` 的 `text/html` 条目 | rword 剪贴板端口同款位置（下沉 component） |
+| G-6 | 宿主保存策略：三个参考宿主都做 **打开 / 保存 / 另存为 + 可选自动保存（防抖）+ 外部修改处理**（原生走 `Watcher`，脏时 rfd 对话框三选一；Web 无监听，仅 `beforeunload` 守卫 + 手动保存 + 自动保存到已打开的文件句柄） | 参考宿主应展示库的全部能力 |
+| G-7 | Plan F 完成即 **Phase 2 收口**：AGENTS / README / 设计文章 06 同步；xtask 分层表加 `rmark-html`（第 2 层）；`FORBIDDEN_DEPS` 加 `("rmark-html", "pulldown-cmark")`（HTML 转换不依赖 markdown 解析器）、`("rmark-file", "rmark-layout")` | 工程约定 |
