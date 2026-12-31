@@ -257,28 +257,28 @@ export function useRmark() {
       cpuFallback.value = inst.isCpuFallback();
       editable.value = true;
       format.value = inst.formatState();
-      // Debug surface for manual acceptance (Plan E Task 10 ⑤, d307353):
-      // the console can diff the source before/after host actions.
-      // hostFile is debug-only, same precedent: CDP-driven acceptance
-      // cannot click the native file-picker dialog, so it injects an OPFS
-      // FileSystemFileHandle to machine-verify the autosave chain.
-      Object.assign(window, {
-        __rmark: {
-          source: () => inst.source(),
-          cursor: () => inst.cursor(),
-          formatState: () => inst.formatState(),
-          hostFile: {
-            inject: (handle: FileSystemFileHandle, name: string, bom: boolean): void => {
-              recordLoaded(handle, name, bom);
-            },
-            state: () => ({
-              file: file.value ? { ...file.value } : null,
-              dirty: dirty.value,
-              autoSave: autoSave.value,
-              savedAt: savedAt.value,
-            }),
-            saveNow: (): Promise<void> => saveFile(),
+      // Debug-only host-file hook (Plan E precedent, d307353): CDP-driven
+      // acceptance cannot click the native file-picker dialog, so it
+      // injects an OPFS FileSystemFileHandle to machine-verify the
+      // autosave chain. It goes ON the instance, not window.__rmark:
+      // MarkdownView's dev/?dev=1 hook (Plan B, ca2afa4) re-assigns
+      // window.__rmark to the raw instance right after init() returns —
+      // the smoke script's readiness contract (scripts/smoke-nogpu.mjs)
+      // reads isCpuFallback()/revision() off it — so anything not on the
+      // instance is clobbered. source/cursor/formatState already exist on
+      // the instance and must not be shadowed.
+      Object.assign(inst, {
+        hostFile: {
+          inject: (handle: FileSystemFileHandle, name: string, bom: boolean): void => {
+            recordLoaded(handle, name, bom);
           },
+          state: () => ({
+            file: file.value ? { ...file.value } : null,
+            dirty: dirty.value,
+            autoSave: autoSave.value,
+            savedAt: savedAt.value,
+          }),
+          saveNow: (): Promise<void> => saveFile(),
         },
       });
       whenReadyResolve?.();
