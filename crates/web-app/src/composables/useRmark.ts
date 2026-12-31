@@ -11,6 +11,7 @@ import {
   type RmarkEditor,
 } from '@office-rs/rmark';
 import { pickMarkdownFile, pickSaveTarget, writeMarkdown } from '@office-rs/rmark/file';
+import { decideAutosaveFinish } from '../lib/autosave';
 import { activeHeading } from '../lib/outlineTree';
 import { applyTransform } from '../lib/toolbarActions';
 import { FONT_SLICES } from '../config/fonts';
@@ -125,18 +126,19 @@ export function useRmark() {
     }
     const text = inst.source();
     await writeMarkdown(cur.handle, cur.name, text, cur.bom);
-    if (file.value !== cur) {
-      // The session was switched mid-write: the new document owns the
-      // state now and must not be marked saved by the old doc's write.
-      return;
-    }
-    if (inst.isDirty()) {
-      // Edits landed during the async write — they keep the document
-      // dirty and re-arm instead of being swallowed by the save point.
+    // Post-write bookkeeping decided by CONTENT DRIFT (never the dirty
+    // flag — it is the write's precondition and only markSaved clears
+    // it, so it is true on every clean write): a concurrent edit leaves
+    // stale bytes on disk and re-arms; a clean write closes the save
+    // point; a session switch skips (the new document owns the state).
+    const outcome = decideAutosaveFinish(file.value !== cur, inst.source() !== text);
+    if (outcome === 'rearm') {
       armAutosave();
       return;
     }
-    finishSave();
+    if (outcome === 'finish') {
+      finishSave();
+    }
   }
 
   /** Close a save point: kernel snapshot + status mirror + saved clock. */
