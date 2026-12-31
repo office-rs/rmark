@@ -67,6 +67,10 @@ pub(crate) struct Shell {
     /// The bytes this host last wrote: a surviving watcher trigger with
     /// identical content is our own echo, not an external edit (Ruling 3).
     last_written: Option<String>,
+    /// The merge BASIS the host believes the component's snapshot holds
+    /// (fix round 5): tracked at open/save/merge/reload; a snapshot that
+    /// differs at merge time has drifted and forces the dialog.
+    expected_snapshot: Option<String>,
     /// `HH:MM` of the last save, for the status bar stamp.
     saved_at: Option<String>,
     /// Mirror of the loaded text (selection character count).
@@ -145,6 +149,8 @@ impl Shell {
             watcher: None,
             external_pending: Arc::new(AtomicBool::new(false)),
             last_written: None,
+            // The startup sample's load is the initial merge basis.
+            expected_snapshot: Some(SAMPLE.to_string()),
             saved_at: None,
             source: SAMPLE.to_string(),
             revision: 0,

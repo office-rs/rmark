@@ -49,6 +49,16 @@ toolbar (open/save/save-as/autosave toggle) ──► host::file_session
   the result parks in a `DialogSlot` and the wake hub reruns the loop —
   `pump` collects. A modal loop on the dispatching UI thread wedges the
   whole app until user input (live-acceptance finding).
+- Merge BASIS (fix round 5): `expected_snapshot` tracks the text the
+  host last loaded / wrote / merged-in — what the component's snapshot
+  must equal. `start_external_change`'s closure compares them and forces
+  a drifted merge to the dialog (`外部修改：快照不一致，需选择`): a
+  snapshot that drifted from the disk basis diffs the incoming against
+  the wrong base and can wholesale-apply it over local work — the live
+  round-5 loss, whose mover stayed unpinned (a snapshot move without a
+  host mirror close). The conflict doc stays parked in `external_doc`
+  until the choice applies. The host pipeline is headless-testable:
+  `file_session_tests.rs` drives the real pump/slots/component.
 - External changes: `component.reload_merge(text)` outcome decides —
   `Reloaded` silent reload ("外部修改：已重载"), `Merged` keeps dirty
   ("外部修改：已合并"), `Conflict` shows the three-way dialog

@@ -140,3 +140,200 @@ fn clean_document_never_fires() {
         5_000
     ));
 }
+
+// ----- the headless host pipeline (fix round 5 regression) -----
+
+use crate::AppState;
+use rmark_component::{MarkdownComponent, MarkdownConfig, TextEdit};
+use rmark_doc::LineEnding;
+use rmark_file::FileDoc;
+use rmark_xilem_view::{command_queue, MarkdownCommand};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// The exact live round-5 strings (CRLF, no final newline).
+const D0: &str = "# baseLOCALD line
+second line here
+third line
+DISJOINT external four";
+const D1: &str = "# base line
+second line here ADJACENT-EDIT
+third line
+DISJOINT external four";
+
+fn scratch_app(doc: FileDoc) -> AppState {
+    AppState {
+        commands: command_queue(),
+        file: Some(doc),
+        autosave: AutoSave::new(super::AUTOSAVE_DEBOUNCE_MS),
+        auto_save_on: false,
+        watcher: None,
+        wake: rmark_xilem_view::WakeHub::new(),
+        external_pending: Arc::new(AtomicBool::new(false)),
+        autosave_armed: Arc::new(AtomicBool::new(false)),
+        in_load: false,
+        pending_save: None,
+        pending_pick: None,
+        pending_save_as: None,
+        pending_conflict: None,
+        external_doc: None,
+        expected_snapshot: None,
+        merge_outcome: None,
+        await_merge: false,
+        last_written: None,
+        saved_at: None,
+        source: String::new(),
+        outline: Vec::new(),
+        revision: 0,
+        selection_len: 0,
+        mode: rmark_component::Mode::Source,
+        editable: true,
+        format: rmark_component::FormatState::default(),
+        url_prompt: None,
+        saved_revision: 0,
+        dark: false,
+        status: String::new(),
+        image_base: None,
+    }
+}
+
+/// One loop iteration: pump (the app_logic top) then the rebuild's
+/// command drain against a real component — the host's exact sequencing.
+fn run_one(app: &mut AppState, component: &mut MarkdownComponent) {
+    super::pump(app);
+    for command in app.commands.lock().unwrap().drain(..) {
+        if let MarkdownCommand::Component(f) = command {
+            f(component);
+        }
+    }
+}
+
+/// A local edit through the component pipeline, with the host mirror the
+/// Changed handler would carry.
+fn type_text(app: &mut AppState, component: &mut MarkdownComponent, text: &str) {
+    component.apply(TextEdit::insert(0, text.to_string()));
+    app.revision = component.revision();
+    app.autosave.notify(app.revision, super::epoch_ms());
+}
+
+fn open_session(app: &mut AppState, component: &mut MarkdownComponent, path: PathBuf, text: &str) {
+    component.load_source(text);
+    app.file = Some(FileDoc {
+        path,
+        bom: false,
+        eol: LineEnding::Crlf,
+        text: text.to_string(),
+    });
+    app.expected_snapshot = Some(text.to_string());
+    app.source = text.to_string();
+    app.revision = component.revision();
+    app.saved_revision = component.revision();
+}
+
+fn external_write(app: &mut AppState, path: &PathBuf, text: &str) {
+    std::fs::write(path, text).unwrap();
+    app.external_pending.store(true, Ordering::Relaxed);
+}
+
+fn temp_doc(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rmark-fs5-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+/// The live round-5 shape: a dirty local edit, then an incoming that
+/// rewrites the very lines the edit touched — the kernel conflicts it,
+/// the host must surface the DIALOG and preserve the local bytes, never
+/// merge the incoming wholesale.
+#[test]
+fn dirty_plus_adjacent_incoming_reaches_the_dialog_and_keeps_local() {
+    let path = temp_doc("adjacent.md");
+    std::fs::write(&path, D0).unwrap();
+    let mut app = scratch_app(FileDoc {
+        path: path.clone(),
+        bom: false,
+        eol: LineEnding::Crlf,
+        text: D0.to_string(),
+    });
+    let mut component = MarkdownComponent::new_native(MarkdownConfig::default());
+    component.set_editable(true);
+    open_session(&mut app, &mut component, path.clone(), D0);
+
+    type_text(&mut app, &mut component, "ADJ");
+    assert!(component.is_dirty(), "the local edit marks dirty");
+
+    external_write(&mut app, &path, D1);
+    run_one(&mut app, &mut component); // the merge is pushed (conflicts)
+    run_one(&mut app, &mut component); // collected
+
+    assert!(
+        app.pending_conflict.is_some(),
+        "an adjacent incoming reaches the dialog"
+    );
+    assert!(
+        component.source().text().contains("ADJ"),
+        "the local bytes survive: {:?}",
+        component.source().text()
+    );
+    assert!(component.is_dirty(), "a conflict leaves dirty untouched");
+    assert_eq!(component.saved_text(), D0, "the snapshot is untouched");
+
+    // The 保留 arm: local wins, nothing is written until the user saves —
+    // and that save overwrites the incoming (OverwriteOnSave).
+    super::apply_conflict_choice(&mut app, super::ConflictChoice::Keep);
+    assert_eq!(app.status, "外部修改：已保留");
+    assert!(component.source().text().contains("ADJ"));
+    super::do_save(&mut app);
+    run_one(&mut app, &mut component);
+    run_one(&mut app, &mut component);
+    let disk = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(disk, component.source().text(), "the save overwrites");
+    assert!(disk.contains("ADJ"), "the local bytes land on disk");
+    assert!(!component.is_dirty(), "the save closes the save point");
+}
+
+/// The drift guard (fix round 5): whatever moved the component's snapshot
+/// to the typed text in the live session, a snapshot that no longer
+/// equals the host's tracked merge basis must never auto-merge or
+/// silently reload the incoming — the dialog decides instead.
+#[test]
+fn drifted_snapshot_never_silently_takes_the_incoming() {
+    let path = temp_doc("drift.md");
+    std::fs::write(&path, D0).unwrap();
+    let mut app = scratch_app(FileDoc {
+        path: path.clone(),
+        bom: false,
+        eol: LineEnding::Crlf,
+        text: D0.to_string(),
+    });
+    let mut component = MarkdownComponent::new_native(MarkdownConfig::default());
+    component.set_editable(true);
+    open_session(&mut app, &mut component, path.clone(), D0);
+
+    type_text(&mut app, &mut component, "ADJ");
+    // The unexplained mover of the live session: the component's snapshot
+    // jumps to the typed text (host expectation stays at D0). From here a
+    // naive reload_merge would see no local diff and wholesale-apply (or
+    // silently reload) the incoming.
+    component.mark_saved();
+    assert!(!component.is_dirty());
+
+    external_write(&mut app, &path, D1);
+    run_one(&mut app, &mut component);
+    run_one(&mut app, &mut component);
+
+    assert!(
+        app.pending_conflict.is_some(),
+        "a drifted snapshot forces the dialog"
+    );
+    assert_eq!(app.status, "外部修改：快照不一致，需选择");
+    assert!(
+        component.source().text().contains("ADJ"),
+        "the local bytes survive the drift: {:?}",
+        component.source().text()
+    );
+    assert_eq!(component.saved_text(), format!("ADJ{D0}"), "untouched");
+    let disk = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(disk, D1, "the drift itself writes nothing");
+}

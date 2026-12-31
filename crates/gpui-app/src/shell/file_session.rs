@@ -39,6 +39,9 @@ impl Shell {
                 self.handle.set_image_base(base, cx);
                 self.handle.load_source(&doc.text, cx);
                 self.install_watcher(&path, cx);
+                // The loaded bytes are the merge basis until the next
+                // save/merge (fix round 5).
+                self.expected_snapshot = Some(doc.text.clone());
                 self.source = doc.text.clone();
                 self.file_path = Some(path.clone());
                 self.file_doc = Some(doc);
@@ -106,6 +109,8 @@ impl Shell {
             watcher.suppress_after_save(epoch_ms(), SAVE_SUPPRESS_WINDOW_MS);
         }
         self.last_written = Some(text.clone());
+        // The written bytes are the new merge BASIS (fix round 5).
+        self.expected_snapshot = Some(text.clone());
         self.handle.mark_saved(cx);
         self.autosave.mark_saved(revision);
         let stamp = hhmm();
@@ -199,7 +204,13 @@ impl Shell {
 
     /// Watcher → main thread: read the file and hand it to
     /// `reload_merge` — the component's outcome (not the host's dirty
-    /// mirror) decides the flow (Ruling 1).
+    /// mirror) decides the flow (Ruling 1). The merge BASIS is guarded
+    /// (fix round 5): the component's snapshot must equal the text the
+    /// host last loaded/wrote/merged-in (`expected_snapshot`); a drifted
+    /// snapshot diffs the incoming against the wrong base and can
+    /// wholesale-apply it over local work — the live round-5 loss. A
+    /// drifted merge is forced to the dialog: the safe side of the
+    /// cardinal constraint.
     pub(crate) fn on_external_change(&mut self, cx: &mut Context<Self>) {
         if !self.external_pending.swap(false, Ordering::Relaxed) {
             return;
@@ -217,27 +228,42 @@ impl Shell {
         if self.last_written.as_ref() == Some(&fresh.text) {
             return;
         }
+        let drifted =
+            self.expected_snapshot.as_deref() != Some(self.editor.read(cx).component.saved_text());
         let outcome = self.editor.update(cx, |view, cx| {
-            let outcome = view.component.reload_merge(&fresh.text);
+            let outcome = if drifted {
+                ReloadOutcome::Conflict
+            } else {
+                view.component.reload_merge(&fresh.text)
+            };
             cx.notify();
             outcome
         });
         match outcome {
             // Clean component: the external text replaced the source.
             ReloadOutcome::Reloaded => {
+                self.expected_snapshot = Some(fresh.text.clone());
                 self.source = fresh.text;
                 self.status = "外部修改：已重载".to_string();
             }
             // Disjoint changes merged as one undo group; still dirty —
             // the autosave keeps its window and will persist the merge.
+            // The merge BASIS moved to the incoming text.
             ReloadOutcome::Merged => {
+                self.expected_snapshot = Some(fresh.text.clone());
                 self.source = self.editor.read(cx).component.source().text().to_owned();
                 self.status = "外部修改：已合并".to_string();
             }
-            // Overlapping/adjacent collisions: the component is untouched
-            // — the user decides (Ruling 2). Blocks the UI thread by
-            // design: we are on the main thread, never on the watcher's.
-            ReloadOutcome::Conflict => self.conflict_flow(fresh, cx),
+            // Overlapping/adjacent collisions — and drifted snapshots
+            // (fix round 5): the component is untouched, the user
+            // decides. Blocks the UI thread by design: we are on the main
+            // thread, never on the watcher's.
+            ReloadOutcome::Conflict => {
+                if drifted {
+                    self.status = "外部修改：快照不一致，需选择".to_string();
+                }
+                self.conflict_flow(fresh, cx);
+            }
         }
         cx.notify();
     }
@@ -250,6 +276,8 @@ impl Shell {
                     view.component.reload(&doc.text);
                     cx.notify();
                 });
+                // The reloaded bytes are the new merge basis (fix round 5).
+                self.expected_snapshot = Some(doc.text.clone());
                 self.source = doc.text;
                 self.last_written = None;
                 self.status = "外部修改：已重载".to_string();

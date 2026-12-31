@@ -73,6 +73,13 @@ struct AppState {
     pending_conflict: Option<file_session::DialogSlot<file_session::ConflictChoice>>,
     /// The externally read document behind the in-flight `reload_merge`.
     external_doc: Option<rmark_file::FileDoc>,
+    /// The merge BASIS the host believes the component's snapshot holds:
+    /// set at open, on a successful save, when a merge moves the snapshot
+    /// to the incoming text, and on a conflict reload (fix round 5). A
+    /// component snapshot that differs at merge time has drifted — the
+    /// merge is forced to the dialog instead of risking the wholesale
+    /// application of the incoming over local work.
+    expected_snapshot: Option<String>,
     /// The `reload_merge` outcome slot + wait marker (filled by the
     /// command closure at rebuild; collected by `pump`).
     merge_outcome: Option<file_session::MergeOutcomeSlot>,
@@ -148,7 +155,7 @@ fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
             slot.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_ref()
-                .map(|(outcome, _)| *outcome)
+                .map(|(outcome, _, _)| *outcome)
         });
         match external {
             // The external-change flow's own Changed report: the slot is
@@ -234,6 +241,8 @@ fn main() -> Result<(), xilem::winit::error::EventLoopError> {
         pending_save_as: None,
         pending_conflict: None,
         external_doc: None,
+        // The startup sample's load is the initial merge basis.
+        expected_snapshot: Some(SAMPLE.to_string()),
         merge_outcome: None,
         await_merge: false,
         last_written: None,

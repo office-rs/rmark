@@ -118,6 +118,28 @@ fn line_shift_maps_byte_offsets() {
 }
 
 #[test]
+fn mid_line_local_typing_vs_whole_line_external_rewrites_conflicts() {
+    // The live round-5 loss: the local edit is an in-line commit ("ADJ"
+    // typed into line 1 or line 2), the incoming rewrites BOTH of those
+    // lines wholesale. The typed bytes live inside lines the incoming
+    // replaces — the whole-line replace consumes them, so this must
+    // refuse, never merge.
+    let saved = "# baseLOCALD line\r\nsecond line here\r\nthird line\r\nDISJOINT external four";
+    let incoming =
+        "# base line\r\nsecond line here ADJACENT-EDIT\r\nthird line\r\nDISJOINT external four";
+    let currents = [
+        "ADJ# baseLOCALD line\r\nsecond line here\r\nthird line\r\nDISJOINT external four",
+        "# baseLOCALD lineADJ\r\nsecond line here\r\nthird line\r\nDISJOINT external four",
+        "# baseLOCALD line\r\nADJsecond line here\r\nthird line\r\nDISJOINT external four",
+        "# baseLOCALD line\r\nsecond line hereADJ\r\nthird line\r\nDISJOINT external four",
+    ];
+    for current in currents {
+        let outcome = three_way(saved, current, incoming, 1);
+        assert!(outcome.is_err(), "must conflict for {current:?}");
+    }
+}
+
+#[test]
 fn deletion_and_insertion_from_incoming_apply() {
     let saved = "a\nb\nc\nd\ne\nf\n";
     // Local rewrote line 1 and lengthened it by 4 bytes; both incoming

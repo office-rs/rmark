@@ -98,13 +98,26 @@ fn spawn_dialog<T: Send + 'static>(
     future: impl Future<Output = T> + Send + 'static,
 ) -> DialogSlot<T> {
     let slot: DialogSlot<T> = Arc::new(Mutex::new(None));
-    let worker_slot = Arc::clone(&slot);
-    let wake = wake.clone();
-    std::thread::spawn(move || {
-        let result = pollster::block_on(future);
-        *worker_slot.lock().unwrap() = Some(result);
-        wake.wake();
-    });
+    #[cfg(not(test))]
+    {
+        // Production: the dialog future runs on a worker thread (the UI
+        // thread must never enter a modal loop) and reports through the
+        // wake hub.
+        let worker_slot = Arc::clone(&slot);
+        let wake = wake.clone();
+        std::thread::spawn(move || {
+            let result = pollster::block_on(future);
+            *worker_slot.lock().unwrap() = Some(result);
+            wake.wake();
+        });
+    }
+    #[cfg(test)]
+    {
+        // Headless tests must not spawn real TaskDialogs/file pickers; the
+        // slot simply stays unfilled — the "dialog up, unanswered" state
+        // is exactly what the host-flow tests assert.
+        let _ = (&future, &wake);
+    }
     slot
 }
 
@@ -147,10 +160,11 @@ pub(crate) enum ConflictChoice {
     SaveAs,
 }
 
-/// The `reload_merge` outcome slot: the outcome plus the post-merge text
-/// (feeds the host's source mirror). The command closure fills it at
-/// rebuild time; the next `pump` collects it.
-pub(crate) type MergeOutcomeSlot = Arc<Mutex<Option<(ReloadOutcome, Option<String>)>>>;
+/// The `reload_merge` outcome slot: the outcome, whether the merge-basis
+/// guard forced it (snapshot drift), and the post-merge text (feeds the
+/// host's source mirror). The command closure fills it at rebuild time;
+/// the next `pump` collects it.
+pub(crate) type MergeOutcomeSlot = Arc<Mutex<Option<(ReloadOutcome, bool, Option<String>)>>>;
 
 // ----- flows the toolbar drives -----
 
@@ -178,6 +192,9 @@ fn finish_open(app: &mut AppState, path: PathBuf) {
         Ok(doc) => {
             app.in_load = true;
             let text = doc.text.clone();
+            // The loaded bytes are the merge basis until the next
+            // save/merge (fix round 5).
+            app.expected_snapshot = Some(text.clone());
             push(app, move |c| c.load_source(&text));
             install_watcher(app, &path);
             app.image_base = Some(crate::host::document_io::image_base_for(&path));
@@ -388,8 +405,12 @@ fn finish_save(app: &mut AppState, save: PendingSave) -> bool {
         Some(Ok(text)) => {
             // Remember our own bytes: a stale watcher trigger that survives
             // the suppression window carrying exactly this text is our own
-            // echo, not an external edit (Ruling 3).
-            app.last_written = Some(text);
+            // echo, not an external edit (Ruling 3). The written bytes are
+            // also the new merge BASIS (fix round 5): the component's
+            // `mark_saved` snapshot must equal them, and the host tracks
+            // that expectation for the drift guard.
+            app.last_written = Some(text.clone());
+            app.expected_snapshot = Some(text);
             push(app, |c| c.mark_saved());
             app.saved_revision = save.revision;
             app.autosave.mark_saved(save.revision);
@@ -467,12 +488,25 @@ fn start_external_change(app: &mut AppState) {
     app.in_load = false;
     let closure_slot = Arc::clone(&slot);
     let text = fresh.text.clone();
+    // The merge BASIS (fix round 5): the component's snapshot must equal
+    // the text the host last loaded/wrote/merged-in — the disk basis it
+    // tracks in `expected_snapshot`. A snapshot that drifted (moved
+    // without the host's knowledge) diffs the incoming against the wrong
+    // base and can wholesale-apply it over local work — the live round-5
+    // loss. A drifted merge is forced to the dialog: the safe side of the
+    // cardinal constraint (三方合并不丢用户数据).
+    let expected = app.expected_snapshot.clone();
     push(app, move |c| {
-        let outcome = c.reload_merge(&text);
+        let drifted = expected.as_deref() != Some(c.saved_text());
+        let outcome = if drifted {
+            ReloadOutcome::Conflict
+        } else {
+            c.reload_merge(&text)
+        };
         // A merge's post-state text feeds the host mirror; a reload's is
         // the external text itself.
         let merged = (outcome == ReloadOutcome::Merged).then(|| c.source().text().to_owned());
-        *closure_slot.lock().unwrap() = Some((outcome, merged));
+        *closure_slot.lock().unwrap() = Some((outcome, drifted, merged));
     });
     app.external_doc = Some(fresh);
     app.merge_outcome = Some(slot);
@@ -492,7 +526,7 @@ fn collect_external_change(app: &mut AppState) {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
     });
-    let Some((outcome, merged)) = outcome else {
+    let Some((outcome, drifted, merged)) = outcome else {
         return; // the closure has not run yet
     };
     app.await_merge = false;
@@ -503,22 +537,34 @@ fn collect_external_change(app: &mut AppState) {
     match outcome {
         // Clean component: the external text replaced the source silently.
         ReloadOutcome::Reloaded => {
+            app.expected_snapshot = Some(doc.text.clone());
             app.source = doc.text;
             app.status = "外部修改：已重载".to_string();
         }
         // Disjoint changes merged as one undo group; still dirty — the
-        // autosave keeps its window and will persist the merge.
+        // autosave keeps its window and will persist the merge. The merge
+        // BASIS moved to the incoming text: the host's expectation tracks
+        // it.
         ReloadOutcome::Merged => {
+            app.expected_snapshot = Some(doc.text.clone());
             if let Some(text) = merged {
                 app.source = text;
             }
             app.status = "外部修改：已合并".to_string();
         }
-        // Overlapping/adjacent collisions: the component is untouched —
-        // the user decides (Ruling 2). The dialog runs on a worker thread
-        // (fix round 3: never a modal loop on the UI thread); the doc
-        // stays parked in `external_doc` until the choice lands.
-        ReloadOutcome::Conflict => spawn_conflict_dialog(app),
+        // Overlapping/adjacent collisions — and drifted snapshots (fix
+        // round 5): the component is untouched, the user decides. The
+        // dialog runs on a worker thread (fix round 3: never a modal loop
+        // on the UI thread); the doc stays parked in `external_doc` until
+        // the choice lands — the choice's arms need it (reload text,
+        // save-as basis).
+        ReloadOutcome::Conflict => {
+            app.external_doc = Some(doc);
+            if drifted {
+                app.status = "外部修改：快照不一致，需选择".to_string();
+            }
+            spawn_conflict_dialog(app);
+        }
     }
 }
 
@@ -566,6 +612,8 @@ fn apply_conflict_choice(app: &mut AppState, choice: ConflictChoice) {
         ConflictChoice::Reload => {
             app.in_load = true;
             let text = doc.text.clone();
+            // The reloaded bytes are the new merge basis (fix round 5).
+            app.expected_snapshot = Some(text.clone());
             push(app, move |c| c.reload(&text));
             app.source = doc.text;
             app.last_written = None;
