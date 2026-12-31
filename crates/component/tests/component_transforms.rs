@@ -297,7 +297,10 @@ fn format_document_is_one_undo_step() {
 
 /// The G-3 invariant over every golden fixture: formatting changes
 /// whitespace and delimiters only, so the `Rendered` layout digest is
-/// identical before and after — on all of them.
+/// identical before and after — on all of them. The pass's boolean is
+/// asserted too, against an expectation computed from the pure kernel on
+/// the ORIGINAL text — a refused pass (component false where the kernel
+/// has edits) cannot hide behind a vacuous digest match (fix round 1).
 #[test]
 fn format_preserves_rendered_digest_on_every_golden_fixture() {
     let dir = support::golden::golden_dir().join("fixtures");
@@ -316,7 +319,14 @@ fn format_preserves_rendered_digest_on_every_golden_fixture() {
         let mut target = RecordingTarget { scenes: 0 };
         c.render(&mut target);
         let before = rmark_layout::layout_digest_visible(c.layout());
-        c.format_document();
+        let doc = rmark_parser::parse(rmark_doc::Source::new(text.clone()), &Default::default());
+        let kernel_edits =
+            rmark_editor::format_document(&doc, &text, rmark_editor::FormatOptions::default());
+        assert_eq!(
+            c.format_document(),
+            !kernel_edits.is_empty(),
+            "{name}: the pass must apply exactly when the kernel computes edits"
+        );
         assert_eq!(
             rmark_layout::layout_digest_visible(c.layout()),
             before,

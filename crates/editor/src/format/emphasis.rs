@@ -19,6 +19,15 @@ pub fn format_emphasis(doc: &Document, text: &str, block_span: Range<usize>) -> 
     edits
 }
 
+/// The same collection rooted at ONE block subtree — the orchestrator's
+/// per-block entry point. Rooting at the block (instead of re-walking the
+/// whole document per container level) is what keeps every node collected
+/// exactly once.
+pub(super) fn collect_in_block(block: &Node<Block>, text: &str, edits: &mut Vec<TextEdit>) {
+    let span = block.span.clone();
+    collect_blocks(std::slice::from_ref(block), &span, text, edits);
+}
+
 /// Half-open overlap (empty spans overlap nothing).
 fn spans_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.start < b.end && b.start < a.end

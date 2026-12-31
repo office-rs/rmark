@@ -57,8 +57,12 @@ pub fn format_document(doc: &Document, text: &str, opts: FormatOptions) -> Vec<T
     edits
 }
 
-/// The edits for one top-level block: the structure rule over the block
-/// kind plus emphasis normalization over the block's whole span.
+/// The edits for one top-level block: the structure rules over the block
+/// kind, then ONE emphasis pass rooted at the block itself. Emphasis is
+/// never collected by the container recursion — a quoted node collected by
+/// both its container and a parent-span re-walk would produce duplicate
+/// overlapping edits, and `apply_edits` refuses those (which used to make
+/// the whole pass a silent no-op on any quote / footnote with emphasis).
 fn block_edits(
     doc: &Document,
     text: &str,
@@ -66,6 +70,24 @@ fn block_edits(
     opts: FormatOptions,
 ) -> Vec<TextEdit> {
     let mut edits = Vec::new();
+    structure_edits(doc, text, block, opts, &mut edits);
+    if opts.emphasis {
+        emphasis::collect_in_block(block, text, &mut edits);
+    }
+    edits
+}
+
+/// The structure rules of one block, recursing through quote / footnote
+/// containers (format targets the caret's TOP-LEVEL block, so a quote's
+/// children format as part of it). Emphasis is deliberately absent here —
+/// the caller adds it once for the outermost block.
+fn structure_edits(
+    doc: &Document,
+    text: &str,
+    block: &Node<Block>,
+    opts: FormatOptions,
+    edits: &mut Vec<TextEdit>,
+) {
     match &block.kind {
         Block::Table { alignments, .. } => {
             if opts.tables {
@@ -86,20 +108,16 @@ fn block_edits(
         }
         Block::BlockQuote(items) => {
             for item in items {
-                edits.extend(block_edits(doc, text, item, opts));
+                structure_edits(doc, text, item, opts, edits);
             }
         }
         Block::FootnoteDef { blocks, .. } => {
             for child in blocks {
-                edits.extend(block_edits(doc, text, child, opts));
+                structure_edits(doc, text, child, opts, edits);
             }
         }
         _ => {}
     }
-    if opts.emphasis {
-        edits.extend(emphasis::format_emphasis(doc, text, block.span.clone()));
-    }
-    edits
 }
 
 /// Every `Table` nested anywhere under `items` (list items may carry

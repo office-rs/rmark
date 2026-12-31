@@ -2,7 +2,7 @@
 //! parse-tree truth — word-internal underscores stay, shared delimiter
 //! runs are skipped.
 
-use super::format_emphasis;
+use super::{format_block, format_document, format_emphasis, FormatOptions};
 use crate::{apply_edits, TextEdit};
 use rmark_doc::{Document, Source};
 
@@ -51,4 +51,41 @@ fn single_underscore_to_star_only_for_parsed_emphasis() {
     let doc = doc_of(text);
     let edits = format_emphasis(&doc, text, 0..text.len());
     assert_eq!(applied(text, &edits), "***in*** tail\n");
+}
+
+/// Regression (fix round 1): quoted and footnote emphasis used to be
+/// collected twice — the container recursion emitted each child node's
+/// edits, then the parent-span pass collected the same nodes again — and
+/// `apply_edits` refused the overlapping duplicates, silently turning the
+/// whole pass into a no-op on any quote / footnote with emphasis. Quotes,
+/// nested quotes and footnote definitions must APPLY exactly once and
+/// produce the normalized text.
+#[test]
+fn emphasis_in_quotes_and_footnotes_applies_once() {
+    let text = "> __bold__ quoted\n";
+    let doc = doc_of(text);
+    let edits = format_document(&doc, text, FormatOptions::default());
+    assert_eq!(applied(text, &edits), "> **bold** quoted\n");
+
+    // Nested quotes: exactly one collection at the outermost container.
+    let text = "> > _deep_ nested\n";
+    let doc = doc_of(text);
+    let edits = format_document(&doc, text, FormatOptions::default());
+    assert_eq!(applied(text, &edits), "> > *deep* nested\n");
+
+    // Footnote definitions recurse the same way.
+    let text = "[^1]: __def__\n\nbody[^1]\n";
+    let doc = doc_of(text);
+    let edits = format_document(&doc, text, FormatOptions::default());
+    assert_eq!(applied(text, &edits), "[^1]: **def**\n\nbody[^1]\n");
+
+    // format_block with the caret inside the quote applies the same way.
+    let text = "> __bold__ quoted\n";
+    let doc = doc_of(text);
+    let result = format_block(&doc, text, 4, FormatOptions::default());
+    assert!(
+        !result.edits.is_empty(),
+        "the caret's quote block has a target"
+    );
+    assert_eq!(applied(text, &result.edits), "> **bold** quoted\n");
 }
