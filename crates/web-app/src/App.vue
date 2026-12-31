@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // App chrome: TopBar + (OutlinePane | MarkdownView) + StatusBar + DropOverlay.
 // Startup: resolveInitialLoad → loadRequestToText → loadSource; the file
-// name lands in document.title. Ctrl+S marks the save point (real file
-// persistence is Plan F); the title carries a • while dirty.
+// name lands in document.title. Ctrl+S runs the real save flow (Plan F:
+// handle → write in place, none → 另存为); the title carries a • while
+// dirty, and beforeunload asks the browser to confirm while dirty.
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import TopBar from './components/TopBar.vue';
 import Toolbar from './components/Toolbar.vue';
@@ -12,35 +13,64 @@ import StatusBar from './components/StatusBar.vue';
 import DropOverlay from './components/DropOverlay.vue';
 import { useRmark } from './composables/useRmark';
 import { applyHostTheme } from './lib/hostTheme';
-import { loadRequestToText, resolveInitialLoad } from './lib/loadSource';
+import { loadRequestToText, readDroppedMarkdown, resolveInitialLoad } from './lib/loadSource';
 
 const rmark = useRmark();
 const topBar = ref<InstanceType<typeof TopBar> | null>(null);
 const docName = ref('rmark');
 
-async function loadInto(text: string, name: string): Promise<void> {
+function toastError(e: unknown): void {
+  topBar.value?.showToast(e instanceof Error ? e.message : String(e));
+}
+
+async function loadInto(text: string, name: string, bom: boolean): Promise<void> {
   await rmark.load(text);
+  rmark.recordLoaded(null, name, bom);
   docName.value = name;
   document.title = `${name} — rmark`;
 }
 
 async function onDropped(file: File): Promise<void> {
-  await loadInto(await file.text(), file.name);
+  try {
+    // Bytes → decodeMarkdown: the BOM is recorded for the write-back
+    // (Plan F task 7 — the dropped doc saves exactly as it arrived).
+    const { name, text, bom } = await readDroppedMarkdown(file);
+    await loadInto(text, name, bom);
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+async function onSave(): Promise<void> {
+  try {
+    await rmark.saveFile();
+  } catch (e) {
+    toastError(e);
+  }
 }
 
 function onKeydown(e: KeyboardEvent): void {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
     e.preventDefault();
-    rmark.markSaved();
+    void onSave();
+  }
+}
+
+// Leave guard (Plan F task 7): the browser's own confirm while dirty.
+function onBeforeUnload(e: BeforeUnloadEvent): void {
+  if (rmark.dirty.value) {
+    e.preventDefault();
   }
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
+  window.addEventListener('beforeunload', onBeforeUnload);
 });
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown);
+  window.removeEventListener('beforeunload', onBeforeUnload);
 });
 
 onMounted(async () => {
@@ -50,10 +80,10 @@ onMounted(async () => {
     // before the initial load (otherwise load() no-ops on null).
     await rmark.whenReady;
     const req = resolveInitialLoad(location.search);
-    const { name, text } = await loadRequestToText(req);
-    await loadInto(text, name);
+    const { name, text, bom } = await loadRequestToText(req);
+    await loadInto(text, name, bom);
   } catch (e) {
-    topBar.value?.showToast(e instanceof Error ? e.message : String(e));
+    toastError(e);
   }
 });
 

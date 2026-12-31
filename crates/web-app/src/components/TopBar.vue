@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// Top chrome: editable/theme toggles, open-file input, url loading, drop
-// zone. (The three-state mode selector + formatting buttons live in
+// Top chrome: editable/theme toggles, the file workflow (打开 via the
+// SDK's pickMarkdownFile, 保存 / 另存为 / 自动保存 toggle), url loading,
+// drop zone. (The three-state mode selector + formatting buttons live in
 // Toolbar.vue beneath this bar.)
 import { ref } from 'vue';
 import type { useRmark } from '../composables/useRmark';
@@ -12,7 +13,6 @@ const emit = defineEmits<{ loaded: [name: string]; loadError: [message: string] 
 
 const theme = ref<'light' | 'dark'>('light');
 const urlInput = ref('');
-const fileInput = ref<HTMLInputElement | null>(null);
 const toast = ref('');
 let toastTimer: number | undefined;
 
@@ -24,26 +24,44 @@ function showToast(msg: string): void {
   }, 3000);
 }
 
+function toastError(e: unknown): void {
+  showToast(e instanceof Error ? e.message : String(e));
+}
+
 function toggleTheme(): void {
   theme.value = theme.value === 'light' ? 'dark' : 'light';
   props.rmark.setTheme(theme.value);
   applyHostTheme(theme.value);
 }
 
-function pickFile(): void {
-  fileInput.value?.click();
+async function openPicker(): Promise<void> {
+  try {
+    const name = await props.rmark.openFromPicker();
+    if (name !== null) {
+      emit('loaded', name);
+    }
+  } catch (e) {
+    toastError(e);
+  }
 }
 
-async function onFileChosen(e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (!file) {
-    return;
+async function save(): Promise<void> {
+  try {
+    await props.rmark.saveFile();
+  } catch (e) {
+    toastError(e);
   }
-  const text = await file.text();
-  await props.rmark.load(text);
-  emit('loaded', file.name);
+}
+
+async function saveAs(): Promise<void> {
+  try {
+    const name = await props.rmark.saveFileAs();
+    if (name !== null) {
+      emit('loaded', name);
+    }
+  } catch (e) {
+    toastError(e);
+  }
 }
 
 async function loadUrl(): Promise<void> {
@@ -52,8 +70,9 @@ async function loadUrl(): Promise<void> {
     return;
   }
   try {
-    const { name, text } = await loadRequestToText({ kind: 'url', url });
+    const { name, text, bom } = await loadRequestToText({ kind: 'url', url });
     await props.rmark.load(text);
+    props.rmark.recordLoaded(null, name, bom);
     emit('loaded', name);
   } catch (e) {
     showToast(e instanceof Error ? e.message : String(e));
@@ -62,8 +81,9 @@ async function loadUrl(): Promise<void> {
   urlInput.value = '';
 }
 
-defineExpose({ showToast, loadText: async (text: string, name: string) => {
+defineExpose({ showToast, loadText: async (text: string, name: string, bom = false) => {
   await props.rmark.load(text);
+  props.rmark.recordLoaded(null, name, bom);
   emit('loaded', name);
 } });
 </script>
@@ -77,14 +97,18 @@ defineExpose({ showToast, loadText: async (text: string, name: string) => {
     <button data-testid="theme-toggle" @click="toggleTheme">
       {{ theme === 'light' ? 'Dark' : 'Light' }}
     </button>
-    <button @click="pickFile">Open .md</button>
-    <input
-      ref="fileInput"
-      type="file"
-      accept=".md,.markdown"
-      style="display: none"
-      @change="onFileChosen"
-    />
+    <button data-testid="file-open" title="打开 .md 文件（有句柄时可原位保存）" @click="openPicker">
+      打开
+    </button>
+    <button data-testid="file-save" title="保存（无句柄时转为另存为）" @click="save">保存</button>
+    <button data-testid="file-save-as" title="另存为…" @click="saveAs">另存为</button>
+    <button
+      data-testid="autosave-toggle"
+      title="编辑后 800 ms 防抖自动保存（仅在有句柄时写入）"
+      @click="rmark.setAutoSave(!rmark.autoSave.value)"
+    >
+      自动保存:{{ rmark.autoSave.value ? '开' : '关' }}
+    </button>
     <form class="url-form" @submit.prevent="loadUrl">
       <input
         v-model="urlInput"

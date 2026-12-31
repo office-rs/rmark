@@ -10,12 +10,25 @@ import {
   type OutlineItem,
   type RmarkEditor,
 } from '@office-rs/rmark';
+import { pickMarkdownFile, pickSaveTarget, writeMarkdown } from '@office-rs/rmark/file';
 import { activeHeading } from '../lib/outlineTree';
 import { applyTransform } from '../lib/toolbarActions';
 import { FONT_SLICES } from '../config/fonts';
 
 /** The display modes (Plan E three-state: rendered / live / source). */
 export type ViewMode = Mode;
+
+/** The open file's host-side session record (Plan F task 7): the
+ * write-back handle (null = drop / url / no File System Access API), the
+ * file name, and whether a UTF-8 BOM must be re-encoded on write. */
+export interface HostFile {
+  handle: FileSystemFileHandle | null;
+  name: string;
+  bom: boolean;
+}
+
+/** The autosave debounce (Plan F task 7). */
+const AUTOSAVE_DELAY_MS = 800;
 
 export function useRmark() {
   const instance = shallowRef<RmarkEditor | null>(null);
@@ -31,10 +44,17 @@ export function useRmark() {
   const format = ref<FormatState | null>(null);
   /** Editing is on (the toolbar's 编辑/只读 toggle mirrors it). */
   const editable = ref(false);
-  /** dirty = revision moved past the last markSaved (Ctrl+S). */
+  /** dirty = revision moved past the last save point (write-back). */
   const dirty = ref(false);
   /** Caret line/column (1-based character counts) for the status bar. */
   const caret = ref({ line: 1, col: 1 });
+  /** The open file session (null = no file behind the document yet). */
+  const file = ref<HostFile | null>(null);
+  /** Debounced autosave on edit; only ever writes with a handle. */
+  const autoSave = ref(true);
+  /** The last (auto)save time for the status bar; null = no save yet. */
+  const savedAt = ref<Date | null>(null);
+  let autosaveTimer: number | undefined;
 
   // Resolved once init() has stored the instance — the gate the App's
   // initial load waits on (child components mount their hooks before the
@@ -64,6 +84,127 @@ export function useRmark() {
     return { line: lines.length, col: [...lines[lines.length - 1]!].length + 1 };
   }
 
+  // ----- file session (Plan F task 7) -----
+
+  function cancelAutosave(): void {
+    if (autosaveTimer !== undefined) {
+      clearTimeout(autosaveTimer);
+      autosaveTimer = undefined;
+    }
+  }
+
+  /** Record the session for the freshly loaded document: a pending
+   * autosave dies with it (the old doc's debounce must never hit the new
+   * doc's handle) and the saved-time display resets (no save yet). */
+  function recordLoaded(handle: FileSystemFileHandle | null, name: string, bom: boolean): void {
+    cancelAutosave();
+    file.value = { handle, name, bom };
+    savedAt.value = null;
+  }
+
+  /** Arm (or re-arm) the debounced autosave. Called from onChange only
+   * after its isDirty() guard, so programmatic loads never arm it. */
+  function armAutosave(): void {
+    if (!autoSave.value) {
+      return;
+    }
+    cancelAutosave();
+    autosaveTimer = window.setTimeout(() => {
+      autosaveTimer = undefined;
+      void autosaveWrite();
+    }, AUTOSAVE_DELAY_MS);
+  }
+
+  /** The debounced write: still dirty AND a handle at expiry, else a
+   * no-op (a markSaved race or a no-handle document must not write). */
+  async function autosaveWrite(): Promise<void> {
+    const inst = instance.value;
+    const cur = file.value;
+    if (!inst || !autoSave.value || !cur?.handle || !inst.isDirty()) {
+      return;
+    }
+    const text = inst.source();
+    await writeMarkdown(cur.handle, cur.name, text, cur.bom);
+    if (file.value !== cur) {
+      // The session was switched mid-write: the new document owns the
+      // state now and must not be marked saved by the old doc's write.
+      return;
+    }
+    if (inst.isDirty()) {
+      // Edits landed during the async write — they keep the document
+      // dirty and re-arm instead of being swallowed by the save point.
+      armAutosave();
+      return;
+    }
+    finishSave();
+  }
+
+  /** Close a save point: kernel snapshot + status mirror + saved clock. */
+  function finishSave(): void {
+    instance.value?.markSaved();
+    dirty.value = false;
+    savedAt.value = new Date();
+  }
+
+  /** 打开: pick a markdown file (null = cancelled → no-op), load it, and
+   * record the session from the SDK's decode (handle + name + bom). */
+  async function openFromPicker(): Promise<string | null> {
+    const picked = await pickMarkdownFile();
+    if (!picked) {
+      return null;
+    }
+    await load(picked.text);
+    recordLoaded(picked.handle, picked.name, picked.bom);
+    return picked.name;
+  }
+
+  /** 保存 / Ctrl+S: with a handle — write in place (BOM preserved) and
+   * close the save point; without — route to the 另存为 flow. */
+  async function saveFile(): Promise<void> {
+    const inst = instance.value;
+    if (!inst) {
+      return;
+    }
+    const cur = file.value;
+    if (!cur?.handle) {
+      await saveFileAs();
+      return;
+    }
+    const text = inst.source();
+    await writeMarkdown(cur.handle, cur.name, text, cur.bom);
+    if (file.value === cur) {
+      finishSave();
+    }
+  }
+
+  /** 另存为: pick a target (null = cancelled → no-op), write with the
+   * current BOM, and adopt the returned handle as the session. Returns
+   * the recorded name, or null when nothing was written. */
+  async function saveFileAs(): Promise<string | null> {
+    const inst = instance.value;
+    if (!inst) {
+      return null;
+    }
+    const target = await pickSaveTarget(file.value?.name ?? 'untitled.md');
+    if (!target) {
+      return null;
+    }
+    const name = target.name || file.value?.name || 'untitled.md';
+    const bom = file.value?.bom ?? false;
+    await writeMarkdown(target, name, inst.source(), bom);
+    file.value = { handle: target, name, bom };
+    finishSave();
+    return name;
+  }
+
+  /** The toolbar's 自动保存 toggle: off clears a pending debounce. */
+  function setAutoSave(on: boolean): void {
+    autoSave.value = on;
+    if (!on) {
+      cancelAutosave();
+    }
+  }
+
   async function init(root: HTMLElement): Promise<void> {
     try {
       const inst = await initEditor(root, {
@@ -71,7 +212,13 @@ export function useRmark() {
         progressive: 'idle',
         onChange: (rev) => {
           revision.value = rev;
-          dirty.value = true;
+          // Edit-originated changes only (Plan F task 7): a programmatic
+          // load_source also fires onChange but arrives clean (isDirty
+          // false) — arming on it would autosave a fresh file unasked.
+          dirty.value = instance.value?.isDirty() ?? false;
+          if (dirty.value) {
+            armAutosave();
+          }
         },
         onLinkClick: (t) => {
           if (t.kind === 'url') {
@@ -110,13 +257,28 @@ export function useRmark() {
       cpuFallback.value = inst.isCpuFallback();
       editable.value = true;
       format.value = inst.formatState();
-      // Debug surface for manual acceptance (Plan E Task 10 ⑤): the
-      // console can diff the source before/after host actions.
+      // Debug surface for manual acceptance (Plan E Task 10 ⑤, d307353):
+      // the console can diff the source before/after host actions.
+      // hostFile is debug-only, same precedent: CDP-driven acceptance
+      // cannot click the native file-picker dialog, so it injects an OPFS
+      // FileSystemFileHandle to machine-verify the autosave chain.
       Object.assign(window, {
         __rmark: {
           source: () => inst.source(),
           cursor: () => inst.cursor(),
           formatState: () => inst.formatState(),
+          hostFile: {
+            inject: (handle: FileSystemFileHandle, name: string, bom: boolean): void => {
+              recordLoaded(handle, name, bom);
+            },
+            state: () => ({
+              file: file.value ? { ...file.value } : null,
+              dirty: dirty.value,
+              autoSave: autoSave.value,
+              savedAt: savedAt.value,
+            }),
+            saveNow: (): Promise<void> => saveFile(),
+          },
         },
       });
       whenReadyResolve?.();
@@ -127,6 +289,9 @@ export function useRmark() {
   }
 
   async function load(text: string): Promise<void> {
+    // Programmatic load: no autosave may survive it (the caller records
+    // the new session via recordLoaded; see the onChange isDirty guard).
+    cancelAutosave();
     await instance.value?.loadSource(text);
     pending.value = instance.value?.layoutPending() ?? false;
     refreshActive();
@@ -168,12 +333,6 @@ export function useRmark() {
     }
   }
 
-  /** Ctrl+S: record the save point (Plan F owns real persistence). */
-  function markSaved(): void {
-    instance.value?.markSaved();
-    dirty.value = false;
-  }
-
   function setTheme(theme: 'light' | 'dark'): void {
     instance.value?.setTheme(theme);
   }
@@ -199,6 +358,9 @@ export function useRmark() {
     dirty,
     caret,
     format,
+    file,
+    autoSave,
+    savedAt,
     init,
     whenReady,
     load,
@@ -208,6 +370,10 @@ export function useRmark() {
     selectOutline,
     refreshActive,
     toggleEditable,
-    markSaved,
+    recordLoaded,
+    openFromPicker,
+    saveFile,
+    saveFileAs,
+    setAutoSave,
   };
 }

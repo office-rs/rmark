@@ -10,6 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // dynamic import) — no dist round-trip, same as rword's host.
 const sdkEntry = resolve(__dirname, '../web-view/sdk/index.ts');
 const sdkOutlineEntry = resolve(__dirname, '../web-view/sdk/src/outline.ts');
+const sdkFileEntry = resolve(__dirname, '../web-view/sdk/file.ts');
 
 export default defineConfig({
   // Sliced Noto delivery (appendix C-1, channel 2): build emits the npm
@@ -17,9 +18,10 @@ export default defineConfig({
   plugins: [vue(), rmarkFonts({ families: ['notosans', 'notosanscjksc'] })],
   resolve: {
     alias: {
-      // Longer alias FIRST: '@office-rs/rmark' is a string-prefix match
-      // and would otherwise swallow '/outline'.
+      // Longer aliases FIRST: '@office-rs/rmark' is a string-prefix match
+      // and would otherwise swallow '/outline' and '/file'.
       '@office-rs/rmark/outline': sdkOutlineEntry,
+      '@office-rs/rmark/file': sdkFileEntry,
       '@office-rs/rmark': sdkEntry,
     },
   },
