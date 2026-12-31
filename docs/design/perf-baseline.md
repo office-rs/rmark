@@ -265,3 +265,34 @@ pin `features = ["pdf"]`）能否上 wasm32、体积代价、输出是否字节�
 - 复测命令：`cd crates/web-view/sdk && rm -rf wasm wasm-view && npm run
   build:wasm && npm run build:wasm:view && cd ../../../.. && cargo xtask
   wasm-size`（spike 后 full 行为 +929 B 为预期）。
+
+## PDF 导出基线（Phase 3 Plan G，2027-01-01）
+
+命令：`cargo bench -p rmark-export`（criterion，bench profile = 优化构建，
+与 `--release` 探针互证一致）。场景：1 MB 确定性语料 `stress(7, 1 MB)`
+（段落/标题/列表/代码/表格混合，无图片），golden 字体子集注册（NotoSans
++ NotoSansCJKsc，提交在 `crates/layout/tests/golden/fonts/`，永不读系统
+字体），A4 默认边距，`ImagePolicy::Embedded`。`to_pdf_1mb` 计满路径：新
+建引擎 + 注册字体 + parse → layout → paginate → 每页 `render_page` →
+krilla 编码；`paginate_1mb` 布局在计时环外（P12 宽度配方），只计纯切片。
+
+| 场景（1 MB markdown） | 本次实测（bench profile） | Plan G 目标 | 达标 |
+|---|---|---|---|
+| `pdf_stress_1mb/to_pdf_1mb`（中位） | **2.513 s**（2.495–2.532，≈389 KiB/s；n=100，2 个 mild 高位离群） | ≤ 1 s（native） | **未达标（~2.5×）** |
+| `pdf_stress_1mb/paginate_1mb`（中位） | **0.603 ms**（0.585–0.623，≈1.55 GiB/s；n=100，4 个离群） | ≤ 50 ms | **达标（~83× 余量）** |
+
+### 如实说明与热点
+
+- **1 MB 语料产出 1281 页 / 3.58 MB PDF**（stress 每块之间都有标题，块
+  多而小；页越多 render + encode 的页级固定成本越线性放大）。
+- **未达标的成本主体（`--release` 探针分相）**：全量排版 ~1.52 s（62%，
+  同一条"无块缓存、逐块 flatten+shape+break+place"的老债，见 Phase 1
+  基线）+ krilla 编码 ~0.8 s（32%，1281 页的 glyph run/子集化）+ 每页
+  `render_page` 合计 ~99 ms + parse ~29 ms；分页本身 ~1 ms、引擎构造与
+  字体注册 ~1 ms，都可忽略。排版块缓存落地前，1 s 目标对 1281 页量级
+  不可达；krilla 编码一侧可评估的方向是页 scene 的增量编码/并行页编码
+  （未排期，记账即可）。
+- **paginate 达标无悬念**：纯 y 切片不触碰字形，1 GiB/s 量级与设计预期
+  一致；分页永远不是 PDF 导出的瓶颈。
+- 机器同上（中档笔记本口径参考）；数字是 criterion 中位。复跑：
+  `cargo bench -p rmark-export`，报告在 `target/criterion/pdf_stress_1mb/`。

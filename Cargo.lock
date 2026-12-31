@@ -6758,6 +6758,7 @@ dependencies = [
 name = "rmark-export"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "image",
  "imaging",
  "krilla",
