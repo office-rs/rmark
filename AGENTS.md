@@ -114,7 +114,7 @@ Read the matching file BEFORE working in an area:
 | Structured editing (transforms / three modes / FormatState, Plan E) design | docs/design/05-structured-editing.md |
 | File / format / paste (Plan F) design | docs/design/06-file-format-paste.md |
 | PDF export (Plan G) design | docs/design/07-pdf-export.md |
-| Next work | Plans A–F are DONE — **Phase 2 complete** (source / live preview / WYSIWYG editing + structured transforms + formatting + files + rich paste); Phase 3 proceeds per the owner's Plan G (docs/superpowers/plans/2026-12-31-rmark-pdf-export.md, spec: docs/superpowers/specs/2026-12-31-rmark-phase3-design.md), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
+| Next work | Plans A–F are DONE — **Phase 2 complete** (source / live preview / WYSIWYG editing + structured transforms + formatting + files + rich paste); Plan G (PDF export) DONE — Phase 3 continues per the owner's Plan H (SVG + extended syntax), plan pending (phase3 spec §6: docs/superpowers/specs/2026-12-31-rmark-phase3-design.md), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
@@ -165,3 +165,9 @@ Read the matching file BEFORE working in an area:
 - 页几何 = 屏幕几何 + 平移：内容宽度 = 页宽 − 边距（P12 配方：
   `spec.content_width() + 2×theme.layout.viewport_padding`）；绝不为 PDF
   调整任何排版参数——doc→page 只是 viewport 平移，绘制代码零特例。
+- bare `cargo test -p rmark-renderer` compiles but skips the scene_fold
+  reconciliation tests (0 tests), and a single `-p rmark-export` never runs
+  another crate's test targets — the net is the workspace sweep
+  `cargo test -j 2 --workspace` (feature unification via rmark-export's
+  `test-support` dev-dep; `-p rmark-export -p rmark-renderer` also works)
+  or `cargo test -p rmark-renderer --features test-support` directly.

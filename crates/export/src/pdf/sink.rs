@@ -256,8 +256,10 @@ struct PdfPageSink<'a, 'pg> {
     surface: &'a mut Surface<'pg>,
     ctx: &'a mut SinkContext,
     /// Ported warn-and-drop findings (masks, filters, blurred rects,
-    /// undecodable images). The driver debug-asserts emptiness: rmark's
-    /// renderer never emits the dropped features.
+    /// undecodable images). The driver drops these at the page boundary
+    /// (`let _ = warnings` in `pdf_from_page_scenes`) — there is no
+    /// `ExportWarning` channel for them yet; rmark's renderer never emits
+    /// the dropped features.
     warnings: &'a mut Vec<String>,
     /// Whether each pushed clip actually reached the surface; `pop_clip`
     /// may only pop the ones that did (krilla's `pop` panics when

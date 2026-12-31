@@ -35,7 +35,7 @@ rmark-theme = { workspace = true }
 rmark-layout = { workspace = true }
 rmark-renderer = { workspace = true }
 rmark-component = { workspace = true }
-# Headless facade (layer 6): carried only through the `pdf-export`
+# Headless facade (layer 5): carried only through the `pdf-export`
 # feature; later Plan G tasks add the actual exportPdf surface on it.
 rmark-export = { workspace = true, optional = true }
 # Scene IR + replay sinks (spec §5.5): the adapter consumes Scenes.
