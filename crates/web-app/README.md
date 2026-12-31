@@ -27,6 +27,12 @@ npm run dev         # http://localhost:8090
   bar shows a • while dirty plus the caret 行:列).
 - Outline pane with scroll-following active heading and click-to-jump.
 - Open a local `.md`, drag-and-drop, or load from a URL (`?url=`).
+- Export PDF (Plan G): the top bar's 导出 PDF button runs the SDK's
+  `exportPdf` (A4 + kernel default margins, `n / total` page footers,
+  title = the file stem or `document`, document images prefetched and
+  embedded) and downloads `<stem>.pdf` as a Blob. The button disables
+  while the export runs; the wasm export is synchronous on the main
+  thread once it starts.
 - Copy-code button over code blocks (host-side hover affordance).
 - Selection + copy with both text flavors (plain + markdown source).
 - Status bar: file name, dirty dot, saved time (已保存 HH:MM), mode,

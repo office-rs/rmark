@@ -11,6 +11,12 @@ pub use engine::{
 };
 pub use sink::PageScene;
 
+// The option types a host needs to BUILD `PdfOptions`, re-exported so
+// hosts stay behind this facade (they never name rmark-layout or
+// rmark-parser — the layer table forbids the layout reach-around).
+pub use rmark_layout::{Margins, PageSize, PageSpec};
+pub use rmark_parser::ParseOptions;
+
 #[cfg(test)]
 #[path = "spike_tests.rs"]
 mod spike_tests;

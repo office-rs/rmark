@@ -16,6 +16,9 @@ path = "src/main.rs"
 rmark-component.workspace = true
 rmark-theme.workspace = true
 rmark-xilem-view.workspace = true
+# PDF export (Plan G task 6): the headless facade — the host never
+# reaches past it (rmark-layout stays a forbidden dep).
+rmark-export.workspace = true
 # File sessions (Plan F task 8): FileDoc io + autosave/watch policy.
 rmark-file.workspace = true
 # The session FileDoc's informational eol (dominant_eol on save-as).

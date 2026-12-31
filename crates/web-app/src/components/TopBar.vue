@@ -76,6 +76,20 @@ async function saveAs(): Promise<void> {
   }
 }
 
+/** 导出 PDF (Plan G task 6): the composable downloads the bytes; the
+ * toast names the file, and errors (a /view build without exportPdf
+ * included) surface like any other. */
+async function exportPdf(): Promise<void> {
+  try {
+    const name = await props.rmark.exportPdf();
+    if (name !== null) {
+      showToast(`已导出 ${name}`);
+    }
+  } catch (e) {
+    toastError(e);
+  }
+}
+
 async function loadUrl(): Promise<void> {
   const url = urlInput.value.trim();
   if (!url) {
@@ -114,6 +128,14 @@ defineExpose({ showToast, notifySaved, loadText: async (text: string, name: stri
     </button>
     <button data-testid="file-save" title="保存（无句柄时转为另存为）" @click="save">保存</button>
     <button data-testid="file-save-as" title="另存为…" @click="saveAs">另存为</button>
+    <button
+      data-testid="pdf-export"
+      title="导出 PDF（A4，嵌入字体与已加载图片）"
+      :disabled="rmark.exporting.value"
+      @click="exportPdf"
+    >
+      导出 PDF
+    </button>
     <button
       data-testid="autosave-toggle"
       title="编辑后 800 ms 防抖自动保存（仅在有句柄时写入）"

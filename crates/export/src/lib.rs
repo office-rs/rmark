@@ -3,7 +3,9 @@
 //! PDF export (Plan G) adds `to_pdf` behind the `pdf-export` feature.
 
 use rmark_layout::{DocumentLayout, LayoutEngine, LayoutOptions, Mode};
-use rmark_parser::ParseOptions;
+/// The parse options both `to_html` and `PdfOptions` carry — re-exported
+/// so hosts never reach past this facade into rmark-parser.
+pub use rmark_parser::ParseOptions;
 use rmark_renderer::{build_scene, Chrome, Viewport};
 use rmark_theme::Theme;
 
@@ -17,8 +19,8 @@ pub mod pdf;
 /// PDF export (Plan G, Task 4): re-exported at the crate root for hosts.
 #[cfg(feature = "pdf-export")]
 pub use pdf::{
-    to_pdf, to_pdf_with_warnings, ExportEngine, ExportError, ExportWarning, ImagePolicy, PageScene,
-    PdfOptions,
+    to_pdf, to_pdf_with_warnings, ExportEngine, ExportError, ExportWarning, ImagePolicy, Margins,
+    PageScene, PageSize, PageSpec, PdfOptions,
 };
 
 /// HTML fragment passthrough (pulldown's own writer; no page template, no

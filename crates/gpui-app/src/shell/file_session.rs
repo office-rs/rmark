@@ -11,19 +11,87 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use gpui::Context;
+use gpui::{App, ClickEvent, Context, Entity, Window};
+use gpui_kit::base::Disableable;
+use gpui_kit::component::button::Button;
 use rmark_component::ReloadOutcome;
 use rmark_doc::LineEnding;
 use rmark_file::{FileDoc, Watcher};
 
 use crate::open_file::{
-    conflict_dialog, epoch_ms, error_text, hhmm, ConflictChoice, SAVE_SUPPRESS_WINDOW_MS,
-    WATCHER_DEBOUNCE_MS,
+    conflict_dialog, epoch_ms, error_text, hhmm, pick_pdf_path, ConflictChoice,
+    SAVE_SUPPRESS_WINDOW_MS, WATCHER_DEBOUNCE_MS,
 };
 
 use super::Shell;
 
 impl Shell {
+    /// The 导出 PDF toolbar button (Plan G task 6): lives here with the
+    /// other file-workflow buttons so shell.rs stays under the ratchet
+    /// limit. Disabled while a dialog/job is in flight.
+    pub(crate) fn export_button(shell: &Entity<Self>, pending: bool) -> Button {
+        let shell = shell.clone();
+        Button::new("btn-export-pdf")
+            .label("导出 PDF")
+            .compact()
+            .disabled(pending)
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                shell.update(cx, |shell, cx| shell.do_export_pdf(cx));
+            })
+    }
+
+    /// 导出 PDF: blocking save dialog (this host's dialog idiom) → the
+    /// component's text + document image urls snapshot on the main
+    /// thread → the heavy work (layout, shaping, encode, write) runs on
+    /// a `std::thread` (acceptance ⑤) that reports through an async
+    /// channel a foreground task drains — the watcher's wake idiom.
+    /// Cancel is a no-op.
+    pub(crate) fn do_export_pdf(&mut self, cx: &mut Context<Self>) {
+        if self.pending_export {
+            return;
+        }
+        let stem = crate::export_pdf::title_for(self.file_doc.as_ref().map(|d| d.path.as_path()));
+        let Some(target) = pick_pdf_path(&format!("{stem}.pdf")) else {
+            return;
+        };
+        let text = self.editor.read(cx).component.source().text().to_owned();
+        let urls = crate::export_pdf::collect_image_urls(self.editor.read(cx).component.document());
+        let opts = crate::export_pdf::default_options(self.dark, &stem);
+        let engine = Arc::clone(&self.export_engine);
+        let image_base = self.image_base.clone();
+        self.pending_export = true;
+        self.status = "导出中…".to_string();
+        cx.notify();
+        let (tx, rx) = async_channel::unbounded::<Result<String, String>>();
+        std::thread::Builder::new()
+            .name("rmark-pdf-export".into())
+            .spawn(move || {
+                let result = crate::export_pdf::run_job(
+                    &engine,
+                    &text,
+                    image_base.as_deref(),
+                    &urls,
+                    &opts,
+                    &target,
+                );
+                let _ = tx.try_send(result);
+            })
+            .expect("export thread spawns");
+        cx.spawn(async move |shell, cx| {
+            if let Ok(result) = rx.recv().await {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.pending_export = false;
+                    shell.status = match result {
+                        Ok(message) => message,
+                        Err(message) => format!("导出失败: {message}"),
+                    };
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// 打开: dialog → `rmark_file::read` → load + fresh session and
     /// watcher. The read's BOM/EOL live in the session's `FileDoc`; the
     /// text the component receives has the BOM already stripped.
@@ -36,7 +104,9 @@ impl Shell {
                 // The base goes in before the load: images request against
                 // the new directory from the first render (appendix D-6).
                 let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
-                self.handle.set_image_base(base, cx);
+                self.handle.set_image_base(base.clone(), cx);
+                // The export resolves urls against the same base.
+                self.image_base = Some(base);
                 self.handle.load_source(&doc.text, cx);
                 self.install_watcher(&path, cx);
                 // The loaded bytes are the merge basis until the next
@@ -125,8 +195,10 @@ impl Shell {
                 "\r\n" => LineEnding::Crlf,
                 _ => LineEnding::Lf,
             };
-            self.handle
-                .set_image_base(path.parent().map(Path::to_path_buf).unwrap_or_default(), cx);
+            let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            self.handle.set_image_base(base.clone(), cx);
+            // The export resolves urls against the same base.
+            self.image_base = Some(base);
             self.install_watcher(&path, cx);
             self.file_path = Some(path.clone());
             self.file_doc = Some(FileDoc {

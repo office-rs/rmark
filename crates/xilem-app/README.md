@@ -27,11 +27,34 @@ cargo run -p rmark-xilem-app
   所打开文件所在目录解析（附录 D-6 收件箱）。
 - 启动时加载内置示例文档，方便无文件快速查看。
 
+## 导出 PDF（Plan G task 6）
+
+工具栏“导出 PDF”按钮：
+
+- 对话框：`rfd` 另存为对话框（`.pdf` 过滤，默认名 `<文件名主干>.pdf`），
+  与打开/另存为一样跑在 worker 线程（UI 线程不进模态循环）；导出中按钮
+  禁用。
+- 引擎：宿主启动时创建一次 `rmark_export::ExportEngine` 并注册一次
+  默认字体（`C:/Windows/Fonts` 下存在即注册：segoeui / segoeuib /
+  consola / msyh / msyhbd；缺失的跳过）。这是**参考宿主的便利**，不是
+  库的默认——库永远不做系统字体发现；一个都没注册到时导出时报
+  `NoFonts`，按钮不预拦截。
+- 导出：A4（默认页边距 96/72/96/72）、页码页脚、标题 = 文件名主干或
+  `document`、图片内嵌；排版/整形/编码跑在 `std::thread` 上（导出期间
+  UI 可响应），完成经槽位回主线程。
+- 图片：导出前把文档引用的图片按视图 loader 同样的规则（相对
+  image_base 解析）读回字节喂进 `engine.provide_image`；读不到的按
+  `ImageMissing` 画占位。
+- 反馈：状态栏显示“导出中… → 已导出 …name.pdf”；警告（块超高 / 缺图）
+  与失败原因同样列在状态栏。
+
 ## 测试
 
 ```bash
 cargo test -p rmark-xilem-app
 ```
 
-覆盖 `src/host/document_io.rs`（BOM 剥离、错误文本、image base）与
-preflight 的适配器分级。
+覆盖 `src/host/document_io.rs`（BOM 剥离、错误文本、image base）、
+preflight 的适配器分级与 `src/host/export_pdf_tests.rs`（标题主干、
+文档图片 url 收集、图片回灌、同一文档两次导出字节相同——金片子集字体，
+不读系统字体）。

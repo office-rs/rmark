@@ -12,6 +12,7 @@ import {
 } from '@office-rs/rmark';
 import { pickMarkdownFile, pickSaveTarget, writeMarkdown } from '@office-rs/rmark/file';
 import { decideAutosaveFinish } from '../lib/autosave';
+import { downloadPdfBytes, pdfStem } from '../lib/pdfExport';
 import { activeHeading } from '../lib/outlineTree';
 import { applyTransform } from '../lib/toolbarActions';
 import { FONT_SLICES } from '../config/fonts';
@@ -61,6 +62,8 @@ export function useRmark() {
   const autoSave = ref(true);
   /** The last (auto)save time for the status bar; null = no save yet. */
   const savedAt = ref<Date | null>(null);
+  /** True while a PDF export runs (the toolbar button disables on it). */
+  const exporting = ref(false);
   let autosaveTimer: number | undefined;
 
   // Resolved once init() has stored the instance — the gate the App's
@@ -227,6 +230,28 @@ export function useRmark() {
     }
   }
 
+  /** 导出 PDF (Plan G task 6): the full-entry wasm export (A4 + kernel
+   * defaults, page numbers on, images prefetched by the SDK) downloaded
+   * as `<stem>.pdf`; title = the file stem or "document". The /view
+   * build has no exportPdf — its throw surfaces to the caller's toast.
+   * One export at a time; resolves with the downloaded name, null when
+   * a re-click arrived mid-export. */
+  async function exportPdf(): Promise<string | null> {
+    const inst = instance.value;
+    if (!inst || exporting.value) {
+      return null;
+    }
+    exporting.value = true;
+    try {
+      const stem = pdfStem(file.value?.name);
+      const bytes = await inst.exportPdf({ title: stem, embedImages: true });
+      downloadPdfBytes(bytes, stem);
+      return `${stem}.pdf`;
+    } finally {
+      exporting.value = false;
+    }
+  }
+
   async function init(root: HTMLElement): Promise<void> {
     try {
       const inst = await initEditor(root, {
@@ -385,6 +410,8 @@ export function useRmark() {
     file,
     autoSave,
     savedAt,
+    exporting,
+    exportPdf,
     init,
     whenReady,
     load,

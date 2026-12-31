@@ -8,9 +8,10 @@
 // debug builds too, so double-clicking the exe does not spawn a terminal.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use gpui::{Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{prelude::*, px, size, Bounds, WindowBounds, WindowOptions};
 use gpui_kit::platform::application;
 
+mod export_pdf;
 mod open_file;
 mod open_url;
 mod shell;

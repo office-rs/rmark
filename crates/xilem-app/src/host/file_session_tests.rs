@@ -196,6 +196,10 @@ fn scratch_app(doc: FileDoc) -> AppState {
         dark: false,
         status: String::new(),
         image_base: None,
+        export_engine: Arc::new(std::sync::Mutex::new(rmark_export::ExportEngine::new())),
+        pending_export_pick: None,
+        pending_export: None,
+        exporting: false,
     }
 }
 

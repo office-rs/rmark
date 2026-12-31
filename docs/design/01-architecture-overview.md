@@ -33,7 +33,7 @@ rmark 是 office-rs 家族的 markdown 成员：Rust + GPU 的高性能 markdown
 | 3 排版 | `rmark-layout` | `crates/layout` | flatten → `shape_line` → first-fit 断行 → 块排版 → 几何 API → 黄金摘要 |
 | 3 渲染 | `rmark-renderer` | `crates/renderer` | DocumentLayout → `imaging::record::Scene` + 选区/滚动条/hover chrome |
 | 5 门面 | `rmark-component` | `crates/component` | `MarkdownComponent`：事件、选区、滚动、图片、渐进布局 |
-| 5 门面 | `rmark-export` | `crates/export` | `to_html` / `render_to_scene`（无头宿主唯一入口） |
+| 5 门面 | `rmark-export` | `crates/export` | `to_html` / `render_to_scene`（无头宿主唯一入口）；PDF 导出（Plan G）：`ExportEngine` / `PdfOptions` / `to_pdf_with_warnings` + PageSpec/ParseOptions 再导出，宿主经它构造选项 |
 | 7 适配 | `rmark-xilem-view` | `crates/xilem-view` | masonry `MarkdownWidget` + xilem `markdown()` 视图（命令队列、零胶水 Scene 重放） |
 | 7 适配 | `rmark-gpui-view` | `crates/gpui-view` | `MarkdownGpuiView` Entity/Element（两半 `GpuiSink`、`FontCache`、`GpuiMarkdownHandle`） |
 | dev | `rmark-corpus` | `crates/corpus` | 确定性语料生成器（测试/基准） |

@@ -4,7 +4,7 @@
 //! URL entry. Every action still goes through the command queue — host UI
 //! policy only.
 
-use crate::host::file_session;
+use crate::host::{export_pdf, file_session};
 use crate::{push, AppState};
 use rmark_component::{ListKindState, Mode, Transform};
 use rmark_theme::Theme;
@@ -157,6 +157,15 @@ fn chrome_row(app: &AppState) -> impl WidgetView<AppState> + use<> {
             chrome_button("另存为", |app: &mut AppState| {
                 file_session::do_save_as(app)
             }),
+            // 导出 PDF (Plan G task 6): disabled while a dialog or export
+            // job is in flight; the dialog is async like 打开/另存为.
+            button(
+                label("导出 PDF")
+                    .text_size(12.0)
+                    .color(if app.exporting { DISABLED } else { FG }),
+                |app: &mut AppState| export_pdf::do_export(app),
+            )
+            .disabled(app.exporting),
             chrome_button(autosave_label, |app: &mut AppState| {
                 // The autosave toggle (Ruling 4, like the web host): the
                 // armed mirror recomputes on the next pump.
