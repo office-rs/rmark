@@ -115,6 +115,9 @@ similar = "2"
 # File watching (appendix G-1): `recommended_watcher` on the file's parent
 # directory. Native targets only — the wasm shell never builds it.
 notify = "6"
+# Native clipboard HTML read (appendix G-5): the paste-time "HTML Format"
+# (CFHTML) flavor. Windows-only target gate — never in the wasm graph.
+clipboard-win = "5"
 
 # Workspace members (path deps; keys match package names).
 rmark-corpus = { path = "crates/corpus" }

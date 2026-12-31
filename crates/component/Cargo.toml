@@ -17,6 +17,12 @@ html-paste = ["dep:rmark-html"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# Native clipboard HTML read (appendix G-5): the paste-time "HTML Format"
+# (CFHTML) flavor, stripped by `cfhtml`; the windows-only target gate keeps
+# clipboard-win out of the wasm graph.
+clipboard-win.workspace = true
+
 [dependencies]
 rmark-doc.workspace = true
 rmark-editor = { workspace = true, optional = true }

@@ -6605,6 +6605,7 @@ dependencies = [
 name = "rmark-component"
 version = "0.1.0"
 dependencies = [
+ "clipboard-win",
  "criterion",
  "image",
  "imaging",

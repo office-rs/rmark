@@ -178,8 +178,8 @@ impl MarkdownGpuiView {
         copied
     }
 
-    /// Paste the platform clipboard's plain text (appendix E-8; the html
-    /// flavor arrives in Task 5's clipboard port — appendix G-5).
+    /// Paste the platform clipboard's plain text (appendix E-8); the HTML
+    /// flavor rides the native clipboard read port (appendix G-5).
     #[cfg(feature = "editing")]
     pub fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(item) = cx.read_from_clipboard() else {
@@ -188,8 +188,10 @@ impl MarkdownGpuiView {
         let Some(text) = item.text() else {
             return false;
         };
-        self.component
-            .handle_event(&ViewEvent::Paste { text, html: None });
+        self.component.handle_event(&ViewEvent::Paste {
+            text,
+            html: rmark_component::clipboard_html::read_html_format(),
+        });
         cx.notify();
         true
     }

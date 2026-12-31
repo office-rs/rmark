@@ -3,6 +3,8 @@
 //! feature behind `editing`.
 
 pub mod callbacks;
+pub mod cfhtml;
+pub mod clipboard_html;
 pub mod config;
 #[cfg(feature = "editing")]
 mod editing;
@@ -18,6 +20,8 @@ pub mod selection;
 mod transform;
 
 pub use callbacks::{OutlineItem, PointerCursor};
+pub use cfhtml::{strip_cfhtml, wrap_cfhtml};
+pub use clipboard_html::read_html_format;
 pub use config::{Duration, FrameNeed, Instant, MarkdownConfig, Modifiers, Progressive};
 #[cfg(feature = "editing")]
 pub use editing::ReloadOutcome;
@@ -32,6 +36,10 @@ pub use transform::{FormatState, ListKindState, Transform};
 
 #[cfg(feature = "editing")]
 pub use callbacks::OnFormatChangeCallback;
+
+#[cfg(test)]
+#[path = "cfhtml_tests.rs"]
+mod cfhtml_tests;
 
 #[cfg(test)]
 #[path = "images_tests.rs"]
