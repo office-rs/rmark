@@ -80,7 +80,17 @@ fn block_node(node: &Handle, blocks: &mut Vec<String>, pending: &mut String) {
             flush_paragraph(blocks, pending);
             push_block(blocks, &render_table(node));
         }
-        tag if TRANSPARENT_BLOCK.contains(&tag) => block_children(node, blocks, pending),
+        tag if TRANSPARENT_BLOCK.contains(&tag) => {
+            // A transparent element is not part of the SURROUNDING
+            // paragraph: isolate its children's pending — flush before,
+            // walk with a fresh pending, flush after — so `x<div>y</div>`
+            // is two paragraphs, never the merged `xy` (final review;
+            // the `p`/`h*` arms isolate the same way).
+            flush_paragraph(blocks, pending);
+            let mut inner_pending = String::new();
+            block_children(node, blocks, &mut inner_pending);
+            flush_paragraph(blocks, &mut inner_pending);
+        }
         // Everything else stays inline: known inline marks, `br` hard
         // breaks, unknown elements' text — collected into the pending
         // paragraph (appendix G-4: the rest contribute their text only).
@@ -156,19 +166,28 @@ fn inline_children(node: &Handle, out: &mut String) {
     }
 }
 
-/// Wrap the trimmed inline content of `node` in `delimiter`, recursing so
-/// nested marks compose (`<strong><em>x</em></strong>` -> `***x***`).
-/// An empty mark (e.g. `<b></b>`) contributes nothing.
+/// Wrap the inline content of `node` in `delimiter`, recursing so nested
+/// marks compose (`<strong><em>x</em></strong>` -> `***x***`). Boundary
+/// whitespace moves OUTSIDE the delimiter pair: `<strong>a </strong>b`
+/// must not become `**a**b` — CommonMark eats the space inside the run,
+/// renders "ab", and a visible character of the pasted text is lost. A
+/// mark with no visible content (e.g. `<b></b>`) contributes only its
+/// whitespace, if any.
 fn wrap_inline(node: &Handle, out: &mut String, delimiter: &str) {
     let mut inner = String::new();
     inline_children(node, &mut inner);
     let trimmed = inner.trim();
     if trimmed.is_empty() {
+        out.push_str(&inner);
         return;
     }
+    let lead = inner.len() - inner.trim_start().len();
+    let trail = inner.len() - inner.trim_end().len();
+    out.push_str(&inner[..lead]);
     out.push_str(delimiter);
     out.push_str(trimmed);
     out.push_str(delimiter);
+    out.push_str(&inner[inner.len() - trail..]);
 }
 
 // ----- list / quote / code / table renderers -----

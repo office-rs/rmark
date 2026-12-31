@@ -180,7 +180,15 @@ impl Shell {
                 let _ = tx.try_send(());
             }),
         ) {
-            Ok(watcher) => self.watcher = Some(watcher),
+            Ok(watcher) => {
+                // A replacement ends the old watcher's drain task; its
+                // last failed `try_send` (if any) could leave the flag
+                // stuck true until the next file event — and the stuck
+                // flag blocks the autosave gate. The new watcher owns
+                // the flag from here (final review).
+                self.external_pending.store(false, Ordering::Relaxed);
+                self.watcher = Some(watcher);
+            }
             Err(e) => {
                 self.status = format!("监听失败: {}", error_text(e));
                 return;

@@ -83,3 +83,30 @@ fn empty_and_whitespace_only_inputs_are_empty() {
     // the component falls back to the plain-text flavor.
     assert_eq!(to_markdown("<script>alert(1)</script>"), "");
 }
+
+/// Boundary whitespace survives OUTSIDE the delimiters (final review):
+/// trimming the core in place turned `<strong>a </strong>b` into
+/// `**a**b`, which renders as "ab" — a visible character lost from the
+/// pasted content. The spaces now wrap around the run.
+#[test]
+fn boundary_whitespace_moves_outside_the_delimiters() {
+    assert_eq!(to_markdown("<p><strong>a </strong>b</p>"), "**a** b");
+    assert_eq!(to_markdown("<p>x<em> y</em></p>"), "x *y*");
+    // Every boundary space is kept — the pasted source's whitespace
+    // survives verbatim (`a ` + ` b ` + ` c`).
+    assert_eq!(to_markdown("<p>a <del> b </del> c</p>"), "a  ~~b~~  c");
+    // A mark wrapping only whitespace has no core: the whitespace stays
+    // (it is text, and dropping it would lose a separator).
+    assert_eq!(to_markdown("<p>x<strong> </strong>y</p>"), "x y");
+}
+
+/// Transparent blocks are paragraph boundaries (final review): the
+/// transparent arm used to share the surrounding pending, merging
+/// `x<div>y</div>` into one `xy` paragraph.
+#[test]
+fn transparent_blocks_isolate_adjacent_paragraphs() {
+    assert_eq!(to_markdown("x<div>y</div>"), "x\n\ny");
+    assert_eq!(to_markdown("<div><div>a</div>b</div>"), "a\n\nb");
+    // The pre-existing transparent shape is unchanged.
+    assert_eq!(to_markdown("<div><font>x &amp; y</font></div>"), "x & y");
+}

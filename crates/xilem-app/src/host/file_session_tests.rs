@@ -171,6 +171,7 @@ fn scratch_app(doc: FileDoc) -> AppState {
         watcher: None,
         wake: rmark_xilem_view::WakeHub::new(),
         external_pending: Arc::new(AtomicBool::new(false)),
+        save_recheck_after: None,
         autosave_armed: Arc::new(AtomicBool::new(false)),
         in_load: false,
         pending_save: None,
@@ -336,4 +337,66 @@ fn drifted_snapshot_never_silently_takes_the_incoming() {
     assert_eq!(component.saved_text(), format!("ADJ{D0}"), "untouched");
     let disk = std::fs::read_to_string(&path).unwrap();
     assert_eq!(disk, D1, "the drift itself writes nothing");
+}
+
+/// The failed-save recheck (final review): a FAILED save opens the
+/// suppression window with no storm behind it, so an external change the
+/// gate dropped inside the window never sets `external_pending` — without
+/// the recheck it would be lost and the user's next save would overwrite
+/// it. The recheck must re-run the external flow once the window elapses;
+/// the echo check makes the no-change case free.
+#[test]
+fn failed_save_recheck_runs_the_external_flow_after_the_window() {
+    let path = temp_doc("failed_save.md");
+    std::fs::write(&path, D0).unwrap();
+    let mut app = scratch_app(FileDoc {
+        path: path.clone(),
+        bom: false,
+        eol: LineEnding::Crlf,
+        text: D0.to_string(),
+    });
+    let mut component = MarkdownComponent::new_native(MarkdownConfig::default());
+    component.set_editable(true);
+    open_session(&mut app, &mut component, path.clone(), D0);
+    type_text(&mut app, &mut component, "ADJ");
+
+    // A failed write, exactly the shape `start_write` leaves when the
+    // closure's `write_to` errors: a pre-filled Err slot (no bytes went
+    // out, no event storm follows, `last_written` stays untouched).
+    app.pending_save = Some(super::PendingSave {
+        slot: Arc::new(std::sync::Mutex::new(Some(Err("disk full".to_string())))),
+        revision: app.revision,
+        auto: true,
+        adopt: None,
+    });
+    run_one(&mut app, &mut component); // the failure is collected
+    assert_eq!(app.status, "保存失败: disk full");
+    assert!(
+        app.save_recheck_after.is_some(),
+        "a failed save schedules the suppression-window recheck"
+    );
+    assert!(app.last_written.is_none(), "a failed save wrote nothing");
+
+    // The external change lands INSIDE the window: the watcher's gate
+    // drops its event (the bug shape), so `external_pending` stays false
+    // — the file on disk carries the incoming text all the same. (Bare
+    // `fs::write`, not the `external_write` helper: no flag is set —
+    // that is exactly what the suppression window does to the event.)
+    std::fs::write(&path, D1).unwrap();
+    assert!(!app.external_pending.load(Ordering::Relaxed));
+
+    // The window elapses (modeled: the recheck instant is already past) —
+    // the next pump must recover the dropped event into the flow. The
+    // local edit is disjoint from the incoming, so it MERGES.
+    app.save_recheck_after = Some(super::epoch_ms() - 1);
+    run_one(&mut app, &mut component); // the recheck arms + pushes the merge
+    run_one(&mut app, &mut component); // the merge outcome is collected
+
+    assert!(
+        component.source().text().contains("DISJOINT external four")
+            && component.source().text().contains("ADJ"),
+        "the dropped external edit reaches the merge: {:?}",
+        component.source().text()
+    );
+    assert!(app.save_recheck_after.is_none(), "the recheck is one-shot");
 }

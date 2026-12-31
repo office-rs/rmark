@@ -275,6 +275,16 @@ pub fn pump(app: &mut AppState) {
     if let Some(Some(path)) = collect_dialog(&mut app.pending_save_as) {
         finish_save_as(app, path);
     }
+    // A failed save scheduled a recheck (its suppression window had no
+    // storm behind it): once the window elapses, re-run the external
+    // check — an external change the gate dropped inside the window
+    // reaches the flow, and the echo check makes the no-change case free.
+    if let Some(recheck_at) = app.save_recheck_after {
+        if epoch_ms() >= recheck_at {
+            app.save_recheck_after = None;
+            app.external_pending.store(true, Ordering::Relaxed);
+        }
+    }
     if app.external_pending.swap(false, Ordering::Relaxed) {
         if app.pending_save.is_some() {
             // A write is still in flight: re-read only after it lands, or
@@ -379,6 +389,9 @@ fn start_write(
     });
     // This write's own event storm must not re-enter the external flow
     // (Ruling 3): drop what the watcher sees for the suppression window.
+    // The window opens before the outcome is known — a FAILED save has no
+    // storm, so `finish_save`'s Err branch schedules a recheck that
+    // recovers any external change the gate dropped meanwhile.
     let now = epoch_ms();
     if let Some(watcher) = &mut app.watcher {
         watcher.suppress_after_save(now, SAVE_SUPPRESS_WINDOW_MS);
@@ -428,6 +441,13 @@ fn finish_save(app: &mut AppState, save: PendingSave) -> bool {
         }
         Some(Err(e)) => {
             app.status = format!("保存失败: {e}");
+            // This save wrote nothing, so the suppression window opened in
+            // `start_write` has no storm behind it — but an external change
+            // dropped inside the window must not be lost (the user's next
+            // save would overwrite it): re-run the external check once the
+            // window elapses. The echo check makes the no-change case free
+            // (`last_written` is untouched by a failed save).
+            app.save_recheck_after = Some(epoch_ms() + SAVE_SUPPRESS_WINDOW_MS);
             true
         }
         None => {

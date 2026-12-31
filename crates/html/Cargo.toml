@@ -6,5 +6,7 @@ publish = false
 description = "HTML to markdown conversion for pasted rich text (spec appendix G-4)."
 
 [dependencies]
-html5ever = "0.27"
-markup5ever_rcdom = "0.3"
+# Workspace-pinned (matched versions from the html5ever workspace, root
+# Cargo.toml): a future workspace bump applies here too.
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true

@@ -56,6 +56,12 @@ struct AppState {
     /// Watcher fires, coalesced (the watcher thread sets it, `pump`
     /// consumes it).
     external_pending: Arc<AtomicBool>,
+    /// A FAILED save's suppression window has no storm behind it — but an
+    /// external change the gate dropped inside the window must still reach
+    /// the flow. `finish_save`'s Err branch schedules this timestamp;
+    /// `pump` re-arms `external_pending` once `now >= save_recheck_after`
+    /// (the echo check makes the no-change case free).
+    save_recheck_after: Option<u64>,
     /// Heartbeat mirror of "a save could fire" (see `rearm_autosave`).
     autosave_armed: Arc<AtomicBool>,
     /// A load is in flight: the next Changed report is an open/reload,
@@ -234,6 +240,7 @@ fn main() -> Result<(), xilem::winit::error::EventLoopError> {
         watcher: None,
         wake,
         external_pending: Arc::new(AtomicBool::new(false)),
+        save_recheck_after: None,
         autosave_armed,
         in_load: true,
         pending_save: None,
