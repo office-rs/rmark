@@ -105,11 +105,24 @@ fn ctrl_v_pastes_clipboard_text(cx: &mut TestAppContext) {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("x".to_string()));
         })
         .unwrap();
+    // The adapter reads the html flavor from the REAL OS clipboard
+    // (appendix G-5 port) while the text above rides gpui's in-memory test
+    // clipboard — with html-paste on (the editing feature maps it), an
+    // html flavor left there by another app legitimately wins the paste
+    // and its conversion is whatever that app copied. The env-independent
+    // promise: the paste pipeline delivered non-empty content; "x" is
+    // only promised when no html flavor is present.
+    let had_html = rmark_component::clipboard_html::read_html_format().is_some();
     vcx.simulate_keystrokes("ctrl-v");
-    assert!(
-        source(&window, &mut vcx).contains("x"),
-        "ctrl-v pasted the clipboard text"
-    );
+    let pasted = source(&window, &mut vcx);
+    if had_html {
+        assert!(
+            !pasted.is_empty(),
+            "ctrl-v pasted (html flavor present, content is the other app's)"
+        );
+    } else {
+        assert!(pasted.contains("x"), "ctrl-v pasted the clipboard text");
+    }
 }
 
 #[gpui::test]

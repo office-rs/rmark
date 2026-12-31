@@ -11,8 +11,11 @@ description = "MarkdownWidget and markdown() view for xilem hosts."
 [features]
 default = ["editing"]
 # Editing (spec §5.14): forwards to the component's feature; off = the
-# editing tests cfg out and the surface stays read-only.
-editing = ["rmark-component/editing"]
+# editing tests cfg out and the surface stays read-only. Paste-with-HTML
+# (appendix G-4) is part of the same editing face — the widget forwards
+# `ViewEvent::Paste { html }`, whose html flavor is consumed only under
+# `rmark-component/html-paste`; /view-only builds stay html-paste-free.
+editing = ["rmark-component/editing", "rmark-component/html-paste"]
 
 [dependencies]
 rmark-component.workspace = true
