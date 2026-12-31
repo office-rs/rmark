@@ -28,6 +28,12 @@ export interface HostFile {
   bom: boolean;
 }
 
+/** What a 保存/另存为 flow did: `written` = in-place via an adopted
+ * handle; `downloaded` = no File System Access API, a Blob copy was
+ * downloaded instead (the UI toasts this — nothing was saved in place,
+ * so the document stays dirty). Null = cancelled / nothing written. */
+export type SaveAsResult = { how: 'written' | 'downloaded'; name: string };
+
 /** The autosave debounce (Plan F task 7). */
 const AUTOSAVE_DELAY_MS = 800;
 
@@ -161,42 +167,56 @@ export function useRmark() {
   }
 
   /** 保存 / Ctrl+S: with a handle — write in place (BOM preserved) and
-   * close the save point; without — route to the 另存为 flow. */
-  async function saveFile(): Promise<void> {
+   * close the save point; without — route to the 另存为 flow (which on
+   * browsers without the File System Access API downloads a copy).
+   * Returns what happened, null when nothing was written. */
+  async function saveFile(): Promise<SaveAsResult | null> {
     const inst = instance.value;
     if (!inst) {
-      return;
+      return null;
     }
     const cur = file.value;
     if (!cur?.handle) {
-      await saveFileAs();
-      return;
+      return saveFileAs();
     }
     const text = inst.source();
     await writeMarkdown(cur.handle, cur.name, text, cur.bom);
     if (file.value === cur) {
       finishSave();
     }
+    return { how: 'written', name: cur.name };
   }
 
-  /** 另存为: pick a target (null = cancelled → no-op), write with the
-   * current BOM, and adopt the returned handle as the session. Returns
-   * the recorded name, or null when nothing was written. */
-  async function saveFileAs(): Promise<string | null> {
+  /** 另存为: with the File System Access API — pick a target (null =
+   * cancelled → no-op, the pinned SDK contract), write with the current
+   * BOM, and adopt the returned handle as the session. Without the API
+   * (Firefox/Safari) pickSaveTarget is pinned to resolve null there
+   * (= "cancelled"), so it is bypassed entirely: write a Blob download
+   * of a copy instead of silently no-oping (file.ts's own "the host
+   * then falls back" path; G-6 full-capability showcase). Returns what
+   * happened, or null when nothing was written. */
+  async function saveFileAs(): Promise<SaveAsResult | null> {
     const inst = instance.value;
     if (!inst) {
       return null;
     }
-    const target = await pickSaveTarget(file.value?.name ?? 'untitled.md');
+    const name = file.value?.name ?? 'untitled.md';
+    const bom = file.value?.bom ?? false;
+    // The availability test mirrors the SDK's file.ts exactly
+    // (typeof === 'function'), so the two can never disagree.
+    if (typeof window.showSaveFilePicker !== 'function') {
+      await writeMarkdown(null, name, inst.source(), bom);
+      return { how: 'downloaded', name };
+    }
+    const target = await pickSaveTarget(name);
     if (!target) {
       return null;
     }
-    const name = target.name || file.value?.name || 'untitled.md';
-    const bom = file.value?.bom ?? false;
-    await writeMarkdown(target, name, inst.source(), bom);
-    file.value = { handle: target, name, bom };
+    const finalName = target.name || name;
+    await writeMarkdown(target, finalName, inst.source(), bom);
+    file.value = { handle: target, name: finalName, bom };
     finishSave();
-    return name;
+    return { how: 'written', name: finalName };
   }
 
   /** The toolbar's 自动保存 toggle: off clears a pending debounce. */
@@ -280,7 +300,9 @@ export function useRmark() {
             autoSave: autoSave.value,
             savedAt: savedAt.value,
           }),
-          saveNow: (): Promise<void> => saveFile(),
+            saveNow: async (): Promise<void> => {
+              await saveFile();
+            },
         },
       });
       whenReadyResolve?.();

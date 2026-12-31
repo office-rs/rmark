@@ -43,7 +43,12 @@ async function onDropped(file: File): Promise<void> {
 
 async function onSave(): Promise<void> {
   try {
-    await rmark.saveFile();
+    const result = await rmark.saveFile();
+    if (result) {
+      // Download fallback (no File System Access API): tell the user a
+      // copy was downloaded — same wording as the TopBar buttons.
+      topBar.value?.notifySaved(result);
+    }
   } catch (e) {
     toastError(e);
   }

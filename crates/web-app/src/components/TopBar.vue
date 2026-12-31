@@ -45,9 +45,20 @@ async function openPicker(): Promise<void> {
   }
 }
 
+/** The 保存/另存为 feedback: on the no-API download fallback the user
+ * must be told — a copy was downloaded, nothing was saved in place. */
+function notifySaved(r: { how: 'written' | 'downloaded'; name: string }): void {
+  if (r.how === 'downloaded') {
+    showToast(`浏览器不支持原位保存，已下载副本：${r.name}`);
+  }
+}
+
 async function save(): Promise<void> {
   try {
-    await props.rmark.saveFile();
+    const result = await props.rmark.saveFile();
+    if (result) {
+      notifySaved(result);
+    }
   } catch (e) {
     toastError(e);
   }
@@ -55,9 +66,10 @@ async function save(): Promise<void> {
 
 async function saveAs(): Promise<void> {
   try {
-    const name = await props.rmark.saveFileAs();
-    if (name !== null) {
-      emit('loaded', name);
+    const result = await props.rmark.saveFileAs();
+    if (result) {
+      notifySaved(result);
+      emit('loaded', result.name);
     }
   } catch (e) {
     toastError(e);
@@ -81,7 +93,7 @@ async function loadUrl(): Promise<void> {
   urlInput.value = '';
 }
 
-defineExpose({ showToast, loadText: async (text: string, name: string, bom = false) => {
+defineExpose({ showToast, notifySaved, loadText: async (text: string, name: string, bom = false) => {
   await props.rmark.load(text);
   props.rmark.recordLoaded(null, name, bom);
   emit('loaded', name);
