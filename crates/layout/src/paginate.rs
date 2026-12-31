@@ -489,10 +489,13 @@ pub fn paginate(layout: &DocumentLayout, spec: &PageSpec, _theme: &Theme) -> Pag
                 }
                 None => {
                     if rect.y0 <= top {
-                        // The block cannot fit a fresh page either — one
-                        // piece alone is taller than the band (a
-                        // pathological input, never a real layout).
-                        // Place the remainder whole and move on.
+                        // The block cannot fit even a fresh band: one
+                        // piece alone is taller than content_height —
+                        // most realistically an unsplittable image
+                        // taller than the page. Like the continuous-cut
+                        // path, place it whole (the renderer clips the
+                        // overflow) and record the same
+                        // taller-than-page warning, once per block.
                         if !warnings
                             .contains(&PaginateWarning::BlockTallerThanPage { block: block_index })
                         {
