@@ -34,6 +34,10 @@ pub struct MarkdownComponent {
     pub(crate) scene_needs_paint: bool,
     pub(crate) revision: u64,
     saved_revision: u64,
+    /// The text at the last save point (appendix G-2): the base the
+    /// external-change merge diffs against. Refreshed by `load_source` /
+    /// `reload` / `mark_saved` and a successful `reload_merge` only.
+    pub(crate) saved_text: String,
     pub(crate) selection: Option<Range<usize>>,
     pub(crate) scroll: (f32, f32),
     pub(crate) drag_anchor: Option<usize>,
@@ -98,6 +102,7 @@ impl MarkdownComponent {
             scene_needs_paint: true,
             revision: 0,
             saved_revision: 0,
+            saved_text: String::new(),
             selection: None,
             scroll: (0.0, 0.0),
             drag_anchor: None,
@@ -198,6 +203,7 @@ impl MarkdownComponent {
         self.doc = rmark_parser::parse(source, &self.config.parse_options.clone());
         self.revision += 1;
         self.saved_revision = self.revision;
+        self.saved_text = text.to_owned();
         self.scroll = (0.0, 0.0);
         self.selection = None;
         self.needs_layout = true;
@@ -236,8 +242,16 @@ impl MarkdownComponent {
         self.revision != self.saved_revision
     }
 
+    /// The text at the last save point (appendix G-2): what
+    /// [`reload_merge`](crate::MarkdownComponent::reload_merge) diffs the
+    /// external text against. Local edits never move it.
+    pub fn saved_text(&self) -> &str {
+        &self.saved_text
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.revision;
+        self.saved_text = self.doc.text().to_owned();
     }
 
     // ----- fonts -----

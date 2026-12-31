@@ -6,7 +6,8 @@
 mod support;
 
 use rmark_component::{
-    Duration, FrameNeed, Key, MarkdownComponent, MarkdownConfig, Modifiers, ViewEvent,
+    Duration, FrameNeed, Key, MarkdownComponent, MarkdownConfig, Modifiers, ReloadOutcome,
+    ViewEvent,
 };
 use std::sync::{Arc, Mutex};
 
@@ -541,4 +542,91 @@ fn click_moves_caret_and_typing_lands_there() {
     });
     assert_eq!(c.selection(), Some(0..1), "double click picks the cluster");
     assert_eq!(c.cursor(), 1, "double-click caret at the cluster end");
+}
+
+// ----- external changes (appendix G-2: reload_merge + saved_text) -----
+
+#[test]
+fn reload_merge_when_clean_reloads_silently() {
+    let mut c = editor("abc");
+    assert!(!c.is_dirty());
+    let outcome = c.reload_merge("xyz");
+    assert_eq!(outcome, ReloadOutcome::Reloaded);
+    assert_eq!(c.source().text(), "xyz");
+    assert!(!c.can_undo(), "a silent reload clears the history");
+    assert!(!c.is_dirty());
+    assert_eq!(c.saved_text(), "xyz", "the reload refreshes the snapshot");
+}
+
+#[test]
+fn reload_merge_merges_disjoint_edit_and_stays_dirty() {
+    let mut c = editor("alpha\nbeta\ngamma\ndelta\n");
+    // Local edit: line 2 ("beta\n" is bytes 6..11).
+    assert!(c.apply(rmark_component::TextEdit::replace(6..11, "beta local\n")));
+    assert!(c.is_dirty());
+    // The external change rewrites line 4, two lines below the local edit.
+    let incoming = "alpha\nbeta\ngamma\nDELTA\n";
+    let outcome = c.reload_merge(incoming);
+    assert_eq!(outcome, ReloadOutcome::Merged);
+    assert_eq!(
+        c.source().text(),
+        "alpha\nbeta local\ngamma\nDELTA\n",
+        "both the local and the external change are in"
+    );
+    assert!(c.is_dirty(), "the local edits are still un-saved");
+    assert_eq!(
+        c.saved_text(),
+        incoming,
+        "the snapshot moved to the external text"
+    );
+    // One undo steps back to exactly the pre-merge local state: the merge
+    // landed as one undo group on top of the local edit's own group.
+    assert!(c.undo());
+    assert_eq!(c.source().text(), "alpha\nbeta local\ngamma\ndelta\n");
+}
+
+#[test]
+fn reload_merge_conflict_leaves_text_untouched() {
+    let mut c = editor("alpha\nbeta\ngamma\n");
+    assert!(c.apply(rmark_component::TextEdit::replace(6..11, "beta local\n")));
+    let revision = c.revision();
+    let text = c.source().text().to_owned();
+    let caret = c.cursor();
+    // The external change hits the same line the local edit did.
+    let outcome = c.reload_merge("alpha\nbeta external\ngamma\n");
+    assert_eq!(outcome, ReloadOutcome::Conflict);
+    assert_eq!(c.source().text(), text);
+    assert_eq!(c.revision(), revision);
+    assert_eq!(c.cursor(), caret);
+    assert_eq!(
+        c.saved_text(),
+        "alpha\nbeta\ngamma\n",
+        "the snapshot is untouched"
+    );
+    assert!(c.can_undo(), "the history is untouched");
+    assert!(c.is_dirty());
+}
+
+#[test]
+fn saved_text_tracks_load_reload_and_mark_saved() {
+    let mut c = editor("first");
+    assert_eq!(
+        c.saved_text(),
+        "first",
+        "load_source snapshots the loaded text"
+    );
+    c.reload("second");
+    assert_eq!(c.saved_text(), "second", "reload refreshes the snapshot");
+    // A local edit moves the text but never the snapshot.
+    c.apply(rmark_component::TextEdit::insert(0, "x"));
+    assert_eq!(c.source().text(), "xsecond");
+    assert_eq!(c.saved_text(), "second");
+    assert!(c.is_dirty());
+    c.mark_saved();
+    assert_eq!(
+        c.saved_text(),
+        "xsecond",
+        "mark_saved snapshots the current text"
+    );
+    assert!(!c.is_dirty());
 }

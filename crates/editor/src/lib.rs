@@ -8,12 +8,14 @@ mod motion;
 mod text_edit;
 
 pub mod format;
+pub mod merge;
 pub mod transforms;
 
 pub use format::{
     format_block, format_document, format_emphasis, format_list, format_table, FormatOptions,
 };
 pub use history::{Group, GroupKind, History};
+pub use merge::{three_way, Conflict};
 pub use motion::{
     line_end, line_start, nearest_visible, next_char, next_visible, next_word_start, prev_char,
     prev_visible, prev_word_start, word_range_at,
@@ -37,3 +39,7 @@ mod history_tests;
 #[cfg(test)]
 #[path = "motion_tests.rs"]
 mod motion_tests;
+
+#[cfg(test)]
+#[path = "merge_tests.rs"]
+mod merge_tests;

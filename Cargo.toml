@@ -104,6 +104,10 @@ rfd = "0.15"
 pollster = "0.4"
 # Constructing ScrollDelta::PixelDelta in the masonry event tests.
 dpi = "0.1"
+# Three-way line merge (appendix G-2): the external-change merge diffs
+# lines with the `text` default feature only (the other features are
+# optional and unused); pure Rust, compiles to wasm32.
+similar = "2"
 
 # Workspace members (path deps; keys match package names).
 rmark-corpus = { path = "crates/corpus" }

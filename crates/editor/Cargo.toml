@@ -11,6 +11,9 @@ description = "TextEdit, coalescing undo history, and cursor motion over source 
 # queries the derived tree through it.
 [dependencies]
 rmark-doc.workspace = true
+# Three-way line merge (appendix G-2): line diffs for the external-change
+# merge; an external crate, so the layer edge stays workspace-clean.
+similar.workspace = true
 
 # Tests parse fixtures through the one parse entry (dev-only: the layer
 # edge is reported, not fatal — xtask layers).

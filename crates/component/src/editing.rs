@@ -76,6 +76,22 @@ pub(crate) fn clamp_boundary(text: &str, pos: usize) -> usize {
     p
 }
 
+/// What [`reload_merge`](MarkdownComponent::reload_merge) did with the
+/// external text (appendix G-2); the host decides what a `Conflict` means
+/// (reload over the local work / save over the file / save as).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadOutcome {
+    /// The component was clean: the external text replaced the source
+    /// wholesale (a silent reload — history cleared, snapshot refreshed).
+    Reloaded,
+    /// The external text merged with the un-saved local edits as one undo
+    /// group; the snapshot moved to the external text.
+    Merged,
+    /// The external changes collide with the local edits: source,
+    /// revision, history and snapshot are all untouched.
+    Conflict,
+}
+
 impl MarkdownComponent {
     // ----- editing surface (spec §5.12 / plan Task 2) -----
 
@@ -192,6 +208,46 @@ impl MarkdownComponent {
     pub fn reload(&mut self, text: &str) {
         self.load_source(text);
         self.fire_caret_change();
+    }
+
+    /// Merge externally changed text into the document (appendix G-2).
+    /// A clean component reloads silently (`Reloaded` — history cleared,
+    /// the snapshot refreshed by `load_source`). A dirty one runs the
+    /// three-way line merge against the saved snapshot with a one-line
+    /// margin: disjoint external changes apply as ONE `GroupKind::Other`
+    /// undo group with the caret and selection offsets kept (clamped onto
+    /// the shifted text) and the snapshot moves to `new_text` → `Merged`
+    /// — still dirty, and one undo restores the pre-merge local state.
+    /// Any collision → `Conflict` with everything untouched.
+    pub fn reload_merge(&mut self, new_text: &str) -> ReloadOutcome {
+        if !self.is_dirty() {
+            self.reload(new_text);
+            return ReloadOutcome::Reloaded;
+        }
+        let saved = self.saved_text().to_owned();
+        let current = self.doc.text().to_owned();
+        let edits = match rmark_editor::three_way(&saved, &current, new_text, 1) {
+            Ok(edits) => edits,
+            Err(_) => return ReloadOutcome::Conflict,
+        };
+        // One undo group with the caret / selection kept: the anchor is
+        // the selection bound that is not the caret, so `apply_group`
+        // restores the very same selection, clamped onto the shifted
+        // text. A dirty component always has edit state, so the only
+        // failure left is a rejected application — refused, untouched.
+        let caret = self.cursor();
+        let anchor = self.selection.as_ref().map(|sel| {
+            if sel.start == caret {
+                sel.end
+            } else {
+                sel.start
+            }
+        });
+        if !self.apply_group(edits, GroupKind::Other, caret, anchor) {
+            return ReloadOutcome::Conflict;
+        }
+        self.saved_text = new_text.to_owned();
+        ReloadOutcome::Merged
     }
 
     /// Flip the caret when the blink is due; returns whether it flipped

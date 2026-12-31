@@ -19,6 +19,8 @@ mod transform;
 
 pub use callbacks::{OutlineItem, PointerCursor};
 pub use config::{Duration, FrameNeed, Instant, MarkdownConfig, Modifiers, Progressive};
+#[cfg(feature = "editing")]
+pub use editing::ReloadOutcome;
 pub use event::{Hit, Key, LinkTarget, MouseButton, ViewEvent};
 pub use images::{ImageInbox, ImageLoader, ImageState, InboxImageLoader};
 pub use markdown_component::MarkdownComponent;
