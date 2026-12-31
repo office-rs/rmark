@@ -1,15 +1,25 @@
 //! `rmark-export` — the headless facade: `to_html` and `render_to_scene`;
 //! headless hosts never reach past it into layout/renderer (spec §5.11).
+//! PDF export (Plan G) adds `to_pdf` behind the `pdf-export` feature.
 
 use rmark_layout::{DocumentLayout, LayoutEngine, LayoutOptions, Mode};
 use rmark_parser::ParseOptions;
 use rmark_renderer::{build_scene, Chrome, Viewport};
 use rmark_theme::Theme;
 
-/// PDF export (Phase 3, Plan G): krilla encoder behind the `pdf-export`
-/// feature (default on). Later tasks add `to_pdf` here.
+/// PDF export (Phase 3, Plan G): the deterministic export engine, the
+/// `to_pdf` pipeline and the ported Scene→krilla sink, behind the
+/// `pdf-export` feature (default on). If the feature is off, this module
+/// does not exist and the crate stays krilla-free.
 #[cfg(feature = "pdf-export")]
 pub mod pdf;
+
+/// PDF export (Plan G, Task 4): re-exported at the crate root for hosts.
+#[cfg(feature = "pdf-export")]
+pub use pdf::{
+    to_pdf, to_pdf_with_warnings, ExportEngine, ExportError, ExportWarning, ImagePolicy, PageScene,
+    PdfOptions,
+};
 
 /// HTML fragment passthrough (pulldown's own writer; no page template, no
 /// CSS, no highlighting — spec §5.11).

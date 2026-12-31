@@ -13,13 +13,18 @@ rmark-layout.workspace = true
 rmark-renderer.workspace = true
 imaging.workspace = true
 peniko.workspace = true
+kurbo.workspace = true
 # PDF export (Phase 3, Plan G): behind `pdf-export` so the plain facade
 # (and every consumer that does not ask for PDF) never pulls krilla in.
 krilla = { workspace = true, optional = true }
+# The sink's ToUnicode synthesis (reverse cmaps) and the engine's image
+# decode ride the same feature gate as krilla.
+swash = { version = "0.2", optional = true }
+image = { workspace = true, optional = true }
 
 [features]
 default = ["pdf-export"]
-pdf-export = ["dep:krilla"]
+pdf-export = ["dep:krilla", "dep:swash", "dep:image"]
 
 [dev-dependencies]
 rmark-corpus.workspace = true

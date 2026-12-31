@@ -1,14 +1,15 @@
-//! PDF export (Phase 3, Plan G): the krilla scene→PDF encoder lands here in
-//! later tasks. Task 1 is the spike — the dependency wiring (krilla behind
-//! the `pdf-export` feature, default on) plus a byte-determinism probe
-//! ([`spike_tests`], `#[ignore]`, run manually). If the feature is off, this
-//! module does not exist and rmark-export stays krilla-free.
+//! PDF export (Plan G): the deterministic export engine and `to_pdf`
+//! pipeline ([`engine`]) plus the ported Scene→krilla sink ([`sink`]),
+//! behind the `pdf-export` feature (default on). If the feature is off,
+//! this module does not exist and rmark-export stays krilla-free.
 
-/// The krilla minor pin this crate is compiled against (spike affordance;
-/// later Plan G tasks replace this with the real export surface).
-pub fn krilla_version() -> &'static str {
-    "0.8"
-}
+pub mod engine;
+pub mod sink;
+
+pub use engine::{
+    to_pdf, to_pdf_with_warnings, ExportEngine, ExportError, ExportWarning, ImagePolicy, PdfOptions,
+};
+pub use sink::PageScene;
 
 #[cfg(test)]
 #[path = "spike_tests.rs"]

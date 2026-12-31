@@ -6758,8 +6758,10 @@ dependencies = [
 name = "rmark-export"
 version = "0.1.0"
 dependencies = [
+ "image",
  "imaging",
  "krilla",
+ "kurbo 0.13.2",
  "peniko",
  "rmark-corpus",
  "rmark-doc",
@@ -6767,6 +6769,7 @@ dependencies = [
  "rmark-parser",
  "rmark-renderer",
  "rmark-theme",
+ "swash",
 ]
 
 [[package]]
