@@ -103,9 +103,19 @@ gpui-kit-assets = "=0.8.1"
 # string); pixel-buffer helpers for the sink's RenderImage conversion.
 ttf-parser = "0.25"
 smallvec = "1"
-# xilem-app host: file dialogs + GPU preflight (blocking adapter probe).
-rfd = "0.15"
+# Native hosts (Plan F task 8): file dialogs + the three-way external
+# change dialog. `common-controls-v6` turns rfd's YesNoCancelCustom into
+# a real three-custom-label TaskDialog on Windows — without it the labels
+# are dropped and plain Yes/No/Cancel renders.
+rfd = { version = "0.15", features = ["common-controls-v6"] }
 pollster = "0.4"
+# Local "已自动保存 HH:MM" status stamps (already in the build graph via
+# the dialog/watcher stack).
+chrono = "0.4"
+# The gpui host's watcher→main-loop wake: the watcher's poll thread
+# try-sends into an unbounded channel a foreground task drains (already
+# in the build graph via gpui).
+async-channel = "2"
 # Constructing ScrollDelta::PixelDelta in the masonry event tests.
 dpi = "0.1"
 # Three-way line merge (appendix G-2): the external-change merge diffs

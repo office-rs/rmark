@@ -16,9 +16,15 @@ path = "src/main.rs"
 rmark-component.workspace = true
 rmark-theme.workspace = true
 rmark-xilem-view.workspace = true
+# File sessions (Plan F task 8): FileDoc io + autosave/watch policy.
+rmark-file.workspace = true
+# The session FileDoc's informational eol (dominant_eol on save-as).
+rmark-doc.workspace = true
 xilem.workspace = true
-# File dialogs (open .md) for the host.
+# File dialogs (open/save/save-as) and the external-change dialog.
 rfd.workspace = true
+# HH:MM stamps for the autosave status.
+chrono.workspace = true
 # Startup GPU preflight (src/preflight.rs): enumerate adapters before any
 # window exists. Pinned to the lock's wgpu 28 (already built via masonry)
 # so no second copy of wgpu enters the graph.

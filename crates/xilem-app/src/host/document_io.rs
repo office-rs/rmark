@@ -1,17 +1,9 @@
-//! File loading for the reference host: read markdown text, strip the
-//! UTF-8 BOM (spec Global Constraints — the BOM is host policy, it never
-//! enters `Source`), and derive the image base directory.
+//! Host-side file services (Plan F task 8): the file session lives in
+//! `file_session`; this module keeps the image base derivation. Text IO
+//! went through `rmark_file::read` (byte-faithful, BOM remembered) —
+//! `load_markdown` is gone.
 
 use std::path::{Path, PathBuf};
-
-/// Read a markdown file as UTF-8 text with a leading BOM stripped.
-pub fn load_markdown(path: &Path) -> Result<String, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    Ok(match text.strip_prefix('\u{feff}') {
-        Some(stripped) => stripped.to_string(),
-        None => text,
-    })
-}
 
 /// The directory relative image urls resolve against: the opened file's
 /// parent (appendix D-6).

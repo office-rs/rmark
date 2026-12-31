@@ -4,6 +4,7 @@
 //! URL entry. Every action still goes through the command queue — host UI
 //! policy only.
 
+use crate::host::file_session;
 use crate::{push, AppState};
 use rmark_component::{ListKindState, Mode, Transform};
 use rmark_theme::Theme;
@@ -130,13 +131,19 @@ pub(crate) fn toolbar(app: &AppState) -> impl WidgetView<AppState> + use<> {
     .background_color(TOOLBAR_BG)
 }
 
-/// Row 1: open / editable / save mark / theme / copy + the three-state
-/// mode selector (live preview needs editing → disabled read-only).
+/// Row 1: open / save / save-as / autosave toggle / editable / theme /
+/// copy + the three-state mode selector (live preview needs editing →
+/// disabled read-only).
 fn chrome_row(app: &AppState) -> impl WidgetView<AppState> + use<> {
     let edit_label = if app.editable {
         "编辑: 开"
     } else {
         "编辑: 关"
+    };
+    let autosave_label = if app.auto_save_on {
+        "自动保存:开"
+    } else {
+        "自动保存:关"
     };
     let theme_label = if app.dark {
         "主题: 暗"
@@ -145,7 +152,16 @@ fn chrome_row(app: &AppState) -> impl WidgetView<AppState> + use<> {
     };
     sized_box(
         flex_row((
-            chrome_button("打开", |app: &mut AppState| crate::do_open(app)),
+            chrome_button("打开", |app: &mut AppState| file_session::do_open(app)),
+            chrome_button("保存", |app: &mut AppState| file_session::do_save(app)),
+            chrome_button("另存为", |app: &mut AppState| {
+                file_session::do_save_as(app)
+            }),
+            chrome_button(autosave_label, |app: &mut AppState| {
+                // The autosave toggle (Ruling 4, like the web host): the
+                // armed mirror recomputes on the next pump.
+                app.auto_save_on = !app.auto_save_on;
+            }),
             chrome_button(edit_label, |app: &mut AppState| {
                 // 编辑/只读 toggle: on switches the kernel to source mode (the
                 // mode mirror follows so the selector stays truthful). Live
@@ -162,13 +178,6 @@ fn chrome_row(app: &AppState) -> impl WidgetView<AppState> + use<> {
                     app.mode = Mode::Rendered;
                     push(app, |c| c.set_mode(Mode::Rendered));
                 }
-            }),
-            chrome_button("标记已保存", |app: &mut AppState| {
-                // Ctrl+S's stand-in (real persistence is Plan F): record the
-                // save point at the kernel and mirror it for the dirty dot.
-                let rev = app.revision;
-                push(app, move |c| c.mark_saved());
-                app.saved_revision = rev;
             }),
             chrome_button(theme_label, |app: &mut AppState| {
                 let theme = if app.dark {

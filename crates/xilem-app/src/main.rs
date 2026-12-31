@@ -5,17 +5,21 @@
 //! outline sidebar, the status bar and file dialogs. All component
 //! interaction goes through the command queue — toolbar buttons push
 //! closures that run against the component at the next view rebuild, and
-//! component callbacks arrive as view handlers. There is no winit layer,
-//! no shared `Arc<Mutex<…>>` state, and no wake proxy.
+//! component callbacks arrive as view handlers. There is no winit layer
+//! and no shared `Arc<Mutex<…>>` app state; background threads (file
+//! watcher, autosave heartbeat) reach the loop only through the wake hub
+//! (`host::file_session`, appendix G-1).
 
 // The host is a GUI app: never allocate a console window on Windows, in debug
 // builds too, so double-clicking the exe does not spawn a terminal.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use rfd::FileDialog;
-use rmark_component::{LinkTarget, MarkdownComponent, MarkdownConfig, Progressive};
-use rmark_xilem_view::{markdown_with_config, MarkdownCommand, MarkdownCommandQueue};
+use rmark_component::{LinkTarget, MarkdownComponent, MarkdownConfig, Progressive, ReloadOutcome};
+use rmark_file::AutoSave;
+use rmark_xilem_view::{markdown_with_config, MarkdownCommand, MarkdownCommandQueue, WakeHub};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use xilem::masonry::peniko::Color;
 use xilem::view::{flex_col, flex_row, FlexExt};
 use xilem::{EventLoop, WidgetView, WindowOptions, Xilem};
@@ -27,16 +31,49 @@ mod preflight;
 mod status_bar;
 mod toolbar;
 
+use host::file_session;
+
 /// Combined application state. Plain data — every mutation flows through
 /// xilem (button handlers, markdown view handlers), so no locks are
-/// needed beyond the shared command queue.
+/// needed beyond the shared command queue and the wake hub.
 struct AppState {
     /// Host→widget command channel. Toolbar buttons and sidebar rows push
     /// closures; the markdown view drains them into the widget on every
     /// rebuild.
     commands: MarkdownCommandQueue,
-    /// Path of the loaded document, if any.
-    file: Option<PathBuf>,
+    /// The file session: path, BOM flag, dominant EOL, loaded text
+    /// (appendix G-1). None = untitled scratch (the sample).
+    file: Option<rmark_file::FileDoc>,
+    /// Autosave policy (800 ms debounce; timestamps are epoch ms).
+    autosave: AutoSave,
+    /// Toolbar toggle: autosave armed at all (Ruling 4).
+    auto_save_on: bool,
+    /// Watch on the session file; replaced on every open / save-as.
+    watcher: Option<rmark_file::Watcher>,
+    /// Wake hub: the view fills it at build; watcher + heartbeat threads
+    /// call `wake()` to rerun the app logic from their threads.
+    wake: WakeHub,
+    /// Watcher fires, coalesced (the watcher thread sets it, `pump`
+    /// consumes it).
+    external_pending: Arc<AtomicBool>,
+    /// Heartbeat mirror of "a save could fire" (see `rearm_autosave`).
+    autosave_armed: Arc<AtomicBool>,
+    /// A load is in flight: the next Changed report is an open/reload,
+    /// not an edit — it closes the save point instead of arming autosave.
+    in_load: bool,
+    /// A write (save/autosave/save-as) awaiting its result slot.
+    pending_save: Option<file_session::PendingSave>,
+    /// The externally read document behind the in-flight `reload_merge`.
+    external_doc: Option<rmark_file::FileDoc>,
+    /// The `reload_merge` outcome slot + wait marker (filled by the
+    /// command closure at rebuild; collected by `pump`).
+    merge_outcome: Option<file_session::MergeOutcomeSlot>,
+    await_merge: bool,
+    /// The bytes this host last wrote: a surviving watcher trigger with
+    /// identical content is our own echo, not an external edit.
+    last_written: Option<String>,
+    /// `HH:MM` of the last save, for the status bar stamp.
+    saved_at: Option<String>,
     /// Mirror of the loaded text (for the selection character count).
     source: String,
     /// Heading outline mirror (on_outline_change).
@@ -58,7 +95,8 @@ struct AppState {
     saved_revision: u64,
     /// Dark theme toggle for the toolbar label.
     dark: bool,
-    /// Status line text (layout-complete progress, errors).
+    /// Status line text (layout-complete progress, errors, autosave and
+    /// external-change stamps — Ruling 6).
     status: String,
     /// Image base directory for the view (the opened file's parent).
     image_base: Option<PathBuf>,
@@ -80,6 +118,10 @@ fn push(app: &mut AppState, f: impl Fn(&mut MarkdownComponent) + Send + Sync + '
 }
 
 fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
+    // File session first: autosave expiry, watcher events, slot collects.
+    // Its status writes flow straight into the views built below.
+    file_session::pump(app);
+
     // The markdown widget, with the component callback surface mapped to
     // host state. Any handled callback returns Action(()), rerunning this
     // logic (status bar refresh + command-queue drain).
@@ -92,10 +134,38 @@ fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
             ..MarkdownConfig::default()
         },
     )
-    .on_change(|app: &mut AppState, revision| app.revision = revision)
+    .on_change(|app: &mut AppState, revision| {
+        app.revision = revision;
+        let external = app.merge_outcome.as_ref().and_then(|slot| {
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(|(outcome, _)| *outcome)
+        });
+        match external {
+            // The external-change flow's own Changed report: the slot is
+            // filled before this runs (the closure completed at rebuild).
+            // A reload closes the save point; a merge stays dirty and may
+            // autosave like any edit.
+            Some(ReloadOutcome::Reloaded) => app.saved_revision = revision,
+            // A conflict fires no Changed report at all (the component is
+            // untouched); this arm only ever sees Merged.
+            Some(_) => {
+                app.autosave.notify(revision, file_session::epoch_ms());
+            }
+            None if app.in_load => {
+                app.in_load = false;
+                app.saved_revision = revision;
+            }
+            None => app.autosave.notify(revision, file_session::epoch_ms()),
+        }
+    })
     .on_outline_change(|app: &mut AppState, outline| app.outline = outline)
     .on_selection_change(|app: &mut AppState, sel| {
         app.selection_len = sel
+            // Guard: `source` mirrors the open-time text; a selection from
+            // a longer edited text must not panic the count.
+            .filter(|range| range.end <= app.source.len())
             .map(|range| app.source[range].chars().count())
             .unwrap_or(0);
     })
@@ -109,6 +179,7 @@ fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
     })
     .on_layout_complete(|app: &mut AppState| app.status = "就绪".to_string())
     .image_base(app.image_base.clone().unwrap_or_default())
+    .wake_hub(app.wake.clone())
     .flex(1.0);
 
     flex_col((
@@ -116,33 +187,6 @@ fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
         flex_row((outline::outline_sidebar(app), markdown_view)),
         status_bar::status_bar(app),
     ))
-}
-
-/// Open a .md file: dialog → read (BOM stripped) → command queue load +
-/// record file/image base.
-fn do_open(app: &mut AppState) {
-    let Some(path) = FileDialog::new()
-        .add_filter("Markdown", &["md", "markdown"])
-        .pick_file()
-    else {
-        return;
-    };
-    match host::document_io::load_markdown(&path) {
-        Ok(text) => {
-            let base = host::document_io::image_base_for(&path);
-            push(app, {
-                let text = text.clone();
-                move |c| c.load_source(&text)
-            });
-            app.file = Some(path);
-            app.source = text;
-            app.image_base = Some(base);
-            app.status = "已打开".to_string();
-        }
-        Err(e) => {
-            app.status = format!("打开失败: {e}");
-        }
-    }
 }
 
 fn main() -> Result<(), xilem::winit::error::EventLoopError> {
@@ -159,14 +203,32 @@ fn main() -> Result<(), xilem::winit::error::EventLoopError> {
 
     let commands = rmark_xilem_view::command_queue();
     // Load the built-in sample through the queue (drained at the first
-    // rebuild).
+    // rebuild); `in_load` is born true so that load closes the save point.
     commands
         .lock()
         .unwrap()
         .push(MarkdownCommand::component(|c| c.load_source(SAMPLE)));
+    let wake = WakeHub::new();
+    let autosave_armed = Arc::new(AtomicBool::new(false));
+    // The autosave heartbeat (Ruling 5): polls the armed flag and wakes
+    // the loop through the view's proxy — see host::file_session.
+    file_session::spawn_heartbeat(Arc::clone(&autosave_armed), wake.clone());
     let app_state = AppState {
         commands,
         file: None,
+        autosave: AutoSave::new(file_session::AUTOSAVE_DEBOUNCE_MS),
+        auto_save_on: false,
+        watcher: None,
+        wake,
+        external_pending: Arc::new(AtomicBool::new(false)),
+        autosave_armed,
+        in_load: true,
+        pending_save: None,
+        external_doc: None,
+        merge_outcome: None,
+        await_merge: false,
+        last_written: None,
+        saved_at: None,
         source: SAMPLE.to_string(),
         outline: Vec::new(),
         revision: 0,

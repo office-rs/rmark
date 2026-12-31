@@ -3,7 +3,15 @@
 //! through the entity (via [`GpuiMarkdownHandle`]) — no command queue
 //! (appendix D-7). The toolbar carries the formatting buttons shared with
 //! the web/xilem hosts (press → transform; pressed state ← FormatState,
-//! Plan E task 10) plus an on-demand link/image URL entry row.
+//! Plan E task 10) plus an on-demand link/image URL entry row. The file
+//! session (Plan F task 8): open/save/save-as over `rmark_file::FileDoc`,
+//! the debounced autosave, the watcher with save suppression and the
+//! external-change flow (`reload_merge` outcomes; three-way dialog).
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{div, prelude::*, px, App, ClickEvent, Context, Entity, Focusable, Window};
 use gpui_kit::base::{Disableable, Selectable};
@@ -13,10 +21,14 @@ use rmark_component::{
     FormatState, LinkTarget, ListKindState, MarkdownConfig, Mode, OutlineItem, Progressive,
     Transform,
 };
+use rmark_file::{AutoSave, FileDoc, Watcher};
 use rmark_gpui_view::{GpuiMarkdownHandle, MarkdownGpuiEvent, MarkdownGpuiView};
 use rmark_theme::Theme;
 
+use crate::open_file::{abbreviate, epoch_ms, AUTOSAVE_DEBOUNCE_MS, HEARTBEAT_PERIOD_MS};
 use crate::open_url::open_url;
+
+mod file_session;
 
 /// Which transform the URL entry row feeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +50,25 @@ pub(crate) struct Shell {
     editor: Entity<MarkdownGpuiView>,
     handle: GpuiMarkdownHandle,
     outline: Vec<OutlineItem>,
-    file_name: Option<String>,
+    /// The file session: path, BOM flag, dominant EOL, loaded text
+    /// (appendix G-1). None = untitled scratch (the sample).
+    file_doc: Option<FileDoc>,
+    /// Path mirror for the status bar (kept equal to `file_doc.path`).
+    file_path: Option<PathBuf>,
+    /// Autosave policy (800 ms debounce; timestamps are epoch ms).
+    autosave: AutoSave,
+    /// Toolbar toggle: autosave armed at all (Ruling 4).
+    auto_save_on: bool,
+    /// Watch on the session file; replaced on every open / save-as.
+    watcher: Option<Watcher>,
+    /// Watcher fires, coalesced (the watcher thread sets it; the
+    /// channel-draining foreground task consumes it).
+    external_pending: Arc<AtomicBool>,
+    /// The bytes this host last wrote: a surviving watcher trigger with
+    /// identical content is our own echo, not an external edit (Ruling 3).
+    last_written: Option<String>,
+    /// `HH:MM` of the last save, for the status bar stamp.
+    saved_at: Option<String>,
     /// Mirror of the loaded text (selection character count).
     source: String,
     revision: u64,
@@ -54,8 +84,6 @@ pub(crate) struct Shell {
     url_prompt: Option<UrlKind>,
     /// The row's single-line text input state (kept alive across opens).
     url_input: Entity<InputState>,
-    /// The revision the host last marked saved (dirty = revision != this).
-    saved_revision: u64,
     dark: bool,
     status: String,
 }
@@ -88,11 +116,36 @@ impl Shell {
         // once, cleared on confirm/cancel.
         let url_input = cx.new(|cx| InputState::new(window, cx));
 
+        // The autosave heartbeat (Ruling 5): a foreground task polling
+        // every 500 ms — no proxy needed on the gpui line. The tick is a
+        // cheap no-op unless an autosave could actually fire.
+        cx.spawn(async move |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(HEARTBEAT_PERIOD_MS))
+                    .await;
+                if shell
+                    .update(cx, |shell, cx| shell.autosave_tick(cx))
+                    .is_err()
+                {
+                    break; // the shell (and the app) is gone
+                }
+            }
+        })
+        .detach();
+
         Shell {
             editor,
             handle,
             outline: Vec::new(),
-            file_name: None,
+            file_doc: None,
+            file_path: None,
+            autosave: AutoSave::new(AUTOSAVE_DEBOUNCE_MS),
+            auto_save_on: false,
+            watcher: None,
+            external_pending: Arc::new(AtomicBool::new(false)),
+            last_written: None,
+            saved_at: None,
             source: SAMPLE.to_string(),
             revision: 0,
             selection_len: 0,
@@ -101,7 +154,6 @@ impl Shell {
             format: FormatState::default(),
             url_prompt: None,
             url_input,
-            saved_revision: 0,
             dark: false,
             status: "启动中".to_string(),
         }
@@ -109,12 +161,25 @@ impl Shell {
 
     fn on_editor_event(&mut self, event: &MarkdownGpuiEvent, cx: &mut Context<Self>) {
         match event {
-            MarkdownGpuiEvent::Changed(revision) => self.revision = *revision,
+            MarkdownGpuiEvent::Changed(revision) => {
+                self.revision = *revision;
+                // Edit vs load: the kernel's dirty flag tells them apart —
+                // a load closes its own save point, so it never arms the
+                // autosave (Ruling 3: notify only on edit-originated
+                // changes; AutoSave itself swallows the revision-0 load).
+                if self.editor.read(cx).component.is_dirty() {
+                    self.autosave.notify(*revision, epoch_ms());
+                }
+            }
             MarkdownGpuiEvent::CaretChanged(_) => { /* the caret dot is not host chrome yet */ }
             MarkdownGpuiEvent::OutlineChanged(outline) => self.outline = outline.clone(),
             MarkdownGpuiEvent::SelectionChanged(sel) => {
                 self.selection_len = sel
                     .clone()
+                    // Guard: `source` mirrors the open-time text; a
+                    // selection from a longer edited text must not panic
+                    // the count.
+                    .filter(|range| range.end <= self.source.len())
                     .map(|range| self.source[range].chars().count())
                     .unwrap_or(0);
             }
@@ -133,25 +198,6 @@ impl Shell {
             MarkdownGpuiEvent::PointerCursorChanged(_) => {}
         }
         cx.notify();
-    }
-
-    fn do_open(&mut self, cx: &mut Context<Self>) {
-        let handle = self.handle.clone();
-        let shell = cx.entity();
-        crate::open_file::open_markdown(cx, move |text, path, cx| {
-            let base = path
-                .parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_default();
-            handle.load_source(&text, cx);
-            handle.set_image_base(base, cx);
-            shell.update(cx, |shell, cx| {
-                shell.file_name = path.file_name().map(|n| n.to_string_lossy().to_string());
-                shell.source = text;
-                shell.status = "已打开".to_string();
-                cx.notify();
-            });
-        });
     }
 
     /// One formatting button: press → handle transform; pressed styling ←
@@ -267,12 +313,25 @@ impl Shell {
         };
         let save_click = {
             let shell = shell.clone();
-            let handle = handle.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                // Ctrl+S's stand-in (real persistence is Plan F).
-                let rev = shell.read(cx).revision;
-                handle.mark_saved(cx);
-                shell.update(cx, |shell, _| shell.saved_revision = rev);
+                shell.update(cx, |shell, cx| shell.do_save(cx));
+            }
+        };
+        let save_as_click = {
+            let shell = shell.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                shell.update(cx, |shell, cx| shell.do_save_as(cx));
+            }
+        };
+        let autosave_click = {
+            let shell = shell.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                // The autosave toggle (Ruling 4, like the web host); the
+                // heartbeat's next tick picks the new value up.
+                shell.update(cx, |shell, cx| {
+                    shell.auto_save_on = !shell.auto_save_on;
+                    cx.notify();
+                });
             }
         };
         let theme_click = {
@@ -324,9 +383,25 @@ impl Shell {
                     )
                     .child(
                         Button::new("btn-save")
-                            .label("标记已保存")
+                            .label("保存")
                             .compact()
                             .on_click(save_click),
+                    )
+                    .child(
+                        Button::new("btn-save-as")
+                            .label("另存为")
+                            .compact()
+                            .on_click(save_as_click),
+                    )
+                    .child(
+                        Button::new("btn-autosave")
+                            .label(if self.auto_save_on {
+                                "自动保存:开"
+                            } else {
+                                "自动保存:关"
+                            })
+                            .compact()
+                            .on_click(autosave_click),
                     )
                     .child(
                         Button::new("btn-theme")
@@ -635,16 +710,20 @@ impl Shell {
             .into_any_element()
     }
 
-    fn status_bar(&self) -> gpui::AnyElement {
+    fn status_bar(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let file_label = self
-            .file_name
-            .clone()
+            .file_path
+            .as_ref()
+            .map(|path| abbreviate(path))
             .unwrap_or_else(|| "未打开文件".to_string());
         let mode_label = match self.mode {
             Mode::Rendered => "渲染",
             Mode::LivePreview => "实时预览",
             Mode::Source => "源码",
         };
+        // The kernel's own dirty flag, not a host mirror (the component
+        // is public by contract — reads go straight through the entity).
+        let dirty = self.editor.read(cx).component.is_dirty();
         div()
             .flex()
             .flex_row()
@@ -656,13 +735,15 @@ impl Shell {
             .bg(gpui::rgb(0xE8E8E8))
             .child(format!("文件: {file_label}"))
             .child(format!("模式: {mode_label}"))
-            .child(if self.revision != self.saved_revision {
-                "• 未保存"
-            } else {
-                "已保存"
-            })
+            .child(if dirty { "• 未保存" } else { "已保存" })
             .child(format!("修订: {}", self.revision))
             .child(format!("选区: {} 字符", self.selection_len))
+            .child(
+                self.saved_at
+                    .as_ref()
+                    .map(|stamp| format!("已保存 {stamp}"))
+                    .unwrap_or_default(),
+            )
             .child(self.status.clone())
             .into_any_element()
     }
@@ -672,7 +753,7 @@ impl gpui::Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let toolbar = self.toolbar(cx);
         let sidebar = self.outline_sidebar(cx);
-        let status = self.status_bar();
+        let status = self.status_bar(cx);
         div()
             .flex()
             .flex_col()

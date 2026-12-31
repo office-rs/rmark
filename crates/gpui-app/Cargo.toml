@@ -17,8 +17,20 @@ path = "src/main.rs"
 rmark-component.workspace = true
 rmark-theme.workspace = true
 rmark-gpui-view.workspace = true
+# File sessions (Plan F task 8): FileDoc io + autosave/watch policy.
+rmark-file.workspace = true
+# The session FileDoc's informational eol (dominant_eol on save-as).
+rmark-doc.workspace = true
 gpui-pre.workspace = true
 gpui-pre-platform.workspace = true
 # Host UI chrome kit (buttons); kit 0.8.1 pins gpui-pre =0.3.10.
 gpui-kit = { workspace = true, features = ["assets"] }
 gpui-kit-assets.workspace = true
+# File dialogs (open/save/save-as) and the external-change dialog — the
+# same stack the xilem host uses.
+rfd.workspace = true
+# HH:MM stamps for the autosave status.
+chrono.workspace = true
+# Watcher→main-loop wake (the watcher's poll thread try-sends into an
+# unbounded channel a foreground task drains).
+async-channel.workspace = true

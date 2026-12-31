@@ -25,14 +25,24 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use rmark_component::{ImageState, LinkTarget, MarkdownConfig, Mode, OutlineItem};
-use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
+use xilem::core::{MessageCtx, MessageResult, Mut, View, ViewMarker, ViewPathTracker};
 use xilem::{Pod, ViewCtx};
 
-use crate::commands::{MarkdownCommand, MarkdownCommandQueue, MarkdownWidgetAction};
+use crate::commands::{MarkdownCommand, MarkdownCommandQueue, MarkdownWidgetAction, WakeHub};
 use crate::markdown_widget::MarkdownWidget;
 
 /// A callback handler: receives the app state and the event payload.
 type Handler<State, Payload> = Box<dyn Fn(&mut State, Payload) + Send + Sync>;
+
+/// Hub identity by pointer: a host keeps its hub for the app's lifetime,
+/// so this only reacts to a genuinely new hub.
+fn wake_hub_same(a: &Option<WakeHub>, b: &Option<WakeHub>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same_as(b),
+        _ => false,
+    }
+}
 
 /// The xilem view for a markdown widget. Create with [`markdown`] or
 /// [`markdown_with_config`].
@@ -42,6 +52,9 @@ pub struct MarkdownView<State> {
     config: MarkdownConfig,
     image_base: Option<PathBuf>,
     mode: Option<Mode>,
+    /// The host's wake hub; `build` installs the sender that lets the
+    /// host's background threads rerun the app logic (appendix G-1).
+    wake_hub: Option<WakeHub>,
     on_change: Option<Handler<State, u64>>,
     on_outline_change: Option<Handler<State, Vec<OutlineItem>>>,
     on_selection_change: Option<Handler<State, Option<Range<usize>>>>,
@@ -69,6 +82,7 @@ pub fn markdown_with_config<State: 'static>(
         config,
         image_base: None,
         mode: None,
+        wake_hub: None,
         on_change: None,
         on_outline_change: None,
         on_selection_change: None,
@@ -158,6 +172,14 @@ impl<State: 'static> MarkdownView<State> {
         self
     }
 
+    /// Register the host's wake hub: at build time the view installs a
+    /// sender, so [`WakeHub::wake`] from any thread reruns the app logic
+    /// (file watcher, autosave heartbeat — appendix G-1).
+    pub fn wake_hub(mut self, hub: WakeHub) -> Self {
+        self.wake_hub = Some(hub);
+        self
+    }
+
     /// The formatting under the caret / across the selection changed
     /// (Plan E task 4); toolbar-style hosts toggle buttons off this.
     #[cfg(feature = "editing")]
@@ -178,6 +200,9 @@ impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
 
     fn build(&self, ctx: &mut ViewCtx, _state: &mut State) -> (Self::Element, Self::ViewState) {
         let widget = MarkdownWidget::new(self.config.clone());
+        if let Some(hub) = &self.wake_hub {
+            hub.install(ctx.proxy(), ctx.view_path().to_vec().into());
+        }
         (ctx.with_action_widget(|ctx| ctx.create_pod(widget)), ())
     }
 
@@ -185,7 +210,7 @@ impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
         &self,
         prev: &Self,
         (): &mut Self::ViewState,
-        _ctx: &mut ViewCtx,
+        ctx: &mut ViewCtx,
         mut element: Mut<'_, Self::Element>,
         _state: &mut State,
     ) {
@@ -207,6 +232,13 @@ impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
         if self.mode != prev.mode {
             if let Some(mode) = self.mode {
                 MarkdownWidget::with_component(&mut element, &MarkdownCommand::SetMode(mode));
+            }
+        }
+        // A new hub (host created a fresh one) gets its sender installed
+        // on this rebuild.
+        if !wake_hub_same(&self.wake_hub, &prev.wake_hub) {
+            if let Some(hub) = &self.wake_hub {
+                hub.install(ctx.proxy(), ctx.view_path().to_vec().into());
             }
         }
     }
@@ -278,6 +310,11 @@ impl<State: 'static> View<State, (), ViewCtx> for MarkdownView<State> {
                     f(app_state, state);
                     handled = true;
                 }
+            }
+            // A background wake (file watcher, autosave heartbeat): no
+            // handler of its own — the rerun itself is the payload.
+            MarkdownWidgetAction::Wake => {
+                handled = true;
             }
             // Consumed internally by the widget's drain; never submitted.
             // Handled defensively in case of a stale queue.

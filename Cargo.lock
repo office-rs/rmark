@@ -6668,11 +6668,16 @@ dependencies = [
 name = "rmark-gpui-app"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "chrono",
  "gpui-kit",
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "rfd",
  "rmark-component",
+ "rmark-doc",
+ "rmark-file",
  "rmark-gpui-view",
  "rmark-theme",
 ]
@@ -6793,9 +6798,12 @@ dependencies = [
 name = "rmark-xilem-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "pollster 0.4.0",
  "rfd",
  "rmark-component",
+ "rmark-doc",
+ "rmark-file",
  "rmark-theme",
  "rmark-xilem-view",
  "wgpu 28.0.0",

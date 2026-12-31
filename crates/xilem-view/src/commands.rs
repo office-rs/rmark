@@ -13,6 +13,7 @@
 use rmark_component::{ImageState, LinkTarget, MarkdownComponent, OutlineItem, PointerCursor};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
+use xilem::core::{RawProxy, SendMessage, ViewId};
 
 /// A host command for the widget.
 #[derive(Clone)]
@@ -52,6 +53,67 @@ pub fn command_queue() -> MarkdownCommandQueue {
     Arc::new(Mutex::new(Vec::new()))
 }
 
+/// A host-side wake hub (appendix G-1). The `markdown()` view fills it
+/// with a sender at build time; the host (and its background threads —
+/// the file watcher's poll thread, the autosave heartbeat) calls
+/// [`WakeHub::wake`] to request an app-logic rerun from any thread. The
+/// hub is empty until the first view build and turns inert once the
+/// event loop is gone (`wake` just reports false).
+#[derive(Clone, Default)]
+pub struct WakeHub(Arc<Mutex<Option<WakeSender>>>);
+
+impl WakeHub {
+    /// An empty hub; filled by the view's `build`.
+    pub fn new() -> Self {
+        WakeHub(Arc::new(Mutex::new(None)))
+    }
+
+    /// Ask for an app-logic rerun. False when the hub is not yet filled
+    /// (before the first build) or the event loop has exited.
+    pub fn wake(&self) -> bool {
+        let guard = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*guard {
+            Some(sender) => sender.send(),
+            None => false,
+        }
+    }
+
+    /// Install the sender (view `build` time): `proxy` plus the view's
+    /// own id path, so a wake lands back on this view's `message`.
+    pub(crate) fn install(&self, proxy: Arc<dyn RawProxy>, path: Arc<[ViewId]>) {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(WakeSender { proxy, path });
+    }
+
+    /// Hub identity by pointer (the view's rebuild diff).
+    pub(crate) fn same_as(&self, other: &WakeHub) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// The installed end of a [`WakeHub`]: a proxy plus the view's id path.
+struct WakeSender {
+    proxy: Arc<dyn RawProxy>,
+    path: Arc<[ViewId]>,
+}
+
+impl WakeSender {
+    fn send(&self) -> bool {
+        self.proxy
+            .send_message(
+                self.path.clone(),
+                SendMessage::new(MarkdownWidgetAction::Wake),
+            )
+            .is_ok()
+    }
+}
+
 /// What the widget reports to the host through xilem actions. Mirrors the
 /// component callbacks plus the selection echo; `PointerCursorChanged` is
 /// consumed inside the widget (cursor icon) and never reaches the host.
@@ -79,6 +141,11 @@ pub enum MarkdownWidgetAction {
     /// Editing-only: the payload type is editing-gated.
     #[cfg(feature = "editing")]
     FormatChanged(rmark_component::FormatState),
+    /// A host-requested rerun of the app logic (appendix G-1): the file
+    /// watcher fired or the autosave heartbeat ticked while the loop was
+    /// idle. Carries no payload — the host reads its own mirrors when the
+    /// logic reruns. Sent from background threads through a [`WakeHub`].
+    Wake,
 }
 
 /// Wire all component callbacks into `pending`. The widget flushes
