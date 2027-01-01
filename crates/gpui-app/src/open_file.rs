@@ -61,6 +61,15 @@ pub(crate) fn pick_save_path(default_name: &str) -> Option<PathBuf> {
         .save_file()
 }
 
+/// Prompt for the PDF export destination (blocking, UI thread only;
+/// Plan G task 6).
+pub(crate) fn pick_pdf_path(default_name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(default_name)
+        .save_file()
+}
+
 /// The three-way dialog's answer (Ruling 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConflictChoice {

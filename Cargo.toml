@@ -128,6 +128,14 @@ notify = "6"
 # Native clipboard HTML read (appendix G-5): the paste-time "HTML Format"
 # (CFHTML) flavor. Windows-only target gate — never in the wasm graph.
 clipboard-win = "5"
+# PDF export (Phase 3, Plan G): krilla scene→PDF encoder behind the
+# `pdf-export` feature of rmark-export. Same pin as rword. krilla's own
+# default features stay ENABLED here (raster-images decoders:
+# png/gif/zune-jpeg/image-webp/imagesize, plus simple-text/rustybuzz) —
+# they ride into the wasm graph through pdf-export. If Task 5's real
+# size measurement needs a trim, `default-features = false,
+# features = ["pdf"]` is the available lever (drops those decoders).
+krilla = { version = "0.8", features = ["pdf"] }
 
 # Workspace members (path deps; keys match package names).
 rmark-corpus = { path = "crates/corpus" }

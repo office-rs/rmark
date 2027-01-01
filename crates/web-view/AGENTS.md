@@ -50,6 +50,18 @@ rmark has no page cache), `wasm_word.rs`/`wasm_word_callbacks.rs`
 (handle/factory/callbacks shape, minus IME/zoom/docx). CPU raster +
 pixel cap: `cpu_canvas_render_target.rs`/`raster_cap.rs` (next task).
 
+## PDF export (Plan G task 5)
+
+`exportPdf` exists only in the full build (`--no-default-features`
+drops the whole surface, options parser included). The export engine
+(`rmark_export::ExportEngine`, a `thread_local!` in `wasm_markdown.rs`)
+is SEPARATE from the component — spec §5.1: the export font world never
+shares the interactive FontStack — and is fed the SAME bytes by
+`registerFont` / `registerFontSlice` / `provideImage` (engine-side
+dedup by fingerprint; CPU instances feed neither world). The method is
+synchronous, makes no JS calls while it holds the engine borrow, and
+drops the engine-internal warnings at this surface.
+
 ## Commands
 
 ```bash

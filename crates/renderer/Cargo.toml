@@ -5,6 +5,11 @@ edition.workspace = true
 publish = false
 description = "DocumentLayout to imaging Scene, with selection/scrollbar chrome."
 
+[features]
+# Test-only reconciliation surface (`scene_fold`): no new dependencies,
+# enabled by consumers' dev-deps (Plan G task 4).
+test-support = []
+
 [dependencies]
 rmark-highlight.workspace = true
 rmark-layout.workspace = true

@@ -6,10 +6,11 @@ renders exactly what the native rmark kernel lays out (the golden digest
 suite pins that).
 
 - `@office-rs/rmark` — the full entry.
-- `@office-rs/rmark/view` — the `/view` entry: same API, backed by a
-  wasm build made with `--no-default-features` (the small-volume
-  delivery for hosts that never edit; both builds are identical in
-  phase 1, editor methods arrive on `RmarkEditor` in phase 2).
+- `@office-rs/rmark/view` — the `/view` entry: same read-only API,
+  backed by a wasm build made with `--no-default-features` (the
+  small-volume delivery for hosts that never edit or export; editor
+  methods live on `RmarkEditor` in the full entry, PDF export on
+  `RmarkExporter`).
 - `@office-rs/rmark/file` — the standalone markdown-file entry (pure
   TS, no wasm): byte-exact decode/encode, the dominant-EOL probe, and
   the open/save pickers. See "Files" below.
@@ -225,7 +226,8 @@ one line ending, Backspace/Delete delete raw chars, Tab inserts
 line-style indent.
 
 - `editable: true` starts in source mode; every keystroke goes through
-  the kernel (`RmarkEditor.init` resolves to an `RmarkEditor`).
+  the kernel (`Rmark.init` with `editable: true`, or `initEditor`,
+  resolves to an `RmarkEditor`).
 - IME composition is supported on all platforms via a transparent
   `<textarea>` layer positioned at the caret every frame (Chinese,
   Japanese, Korean composition renders inline at the caret with a
@@ -247,3 +249,47 @@ line-style indent.
 - `onCaretChange` reports the caret rectangle (viewport CSS px) whenever
   it moves — useful for status bars; it is also on the read-only API
   (reports `null` until editing is on).
+
+## PDF export (full entry)
+
+`exportPdf` ships only in the full entry (`@office-rs/rmark`); the
+`/view` entry has no export — its type surface never names `exportPdf`
+(a call there throws "use the full entry"). The instance types:
+`Rmark.init` in the full entry resolves to an `RmarkExporter` (`Rmark`
+plus `exportPdf`), and an editable init resolves to an `RmarkEditor`,
+which carries it too.
+
+```ts
+const bytes = await viewer.exportPdf({
+  pageSize: 'a4',            // 'a4' | 'letter' | { width, height } (px @96dpi)
+  margins: { left: 40 },     // per-field overlay (defaults: 96 top/bottom, 72 sides)
+  theme: 'light',            // 'light' | 'dark'
+  pageNumbers: true,         // the `n / total` footer on every page
+  title: 'Report',           // the PDF /Title metadata (never a date)
+});
+// bytes: Uint8Array — the whole PDF file; saving it is the host's job:
+const blob = new Blob([bytes], { type: 'application/pdf' });
+```
+
+Every option is optional; the wasm side applies its defaults (A4, the
+margins above, the light theme, page numbers on, no title). The export
+always uses the instance's CURRENT source text and the registered
+fonts, so the pages match the screen.
+
+**Images**: by default `exportPdf` first fetches the document's image
+urls through the instance's `imageLoader` (the same flow the view uses,
+including relative-url resolution against `imageBase`) and hands the
+bytes to the export engine, so images embed into the PDF.
+`embedImages: false` skips that prefetch and exports with whatever the
+instance already holds. CPU-fallback instances cannot hold image
+brushes, so their exports draw image placeholders regardless.
+
+**Fonts**: the export never discovers system fonts. Exporting without
+any registered font throws `no fonts registered` — set fonts up first
+(the `fonts` / `fontSlices` init options, or `registerFont`). Font
+bytes registered through the SDK feed the export engine automatically
+(deduplicated), so the PDF embeds the same faces the view shapes with.
+
+The export is deterministic: identical source, options, fonts and
+images encode to identical bytes (the metadata carries the title only,
+never a date).

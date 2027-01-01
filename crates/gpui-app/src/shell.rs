@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{div, prelude::*, px, App, ClickEvent, Context, Entity, Focusable, Window};
@@ -90,6 +90,13 @@ pub(crate) struct Shell {
     url_input: Entity<InputState>,
     dark: bool,
     status: String,
+    /// The host-owned PDF export engine (Plan G task 6: fonts registered
+    /// once at startup; the job locks it on its own thread) and the
+    /// export-in-flight mirror for the toolbar button.
+    export_engine: Arc<Mutex<rmark_export::ExportEngine>>,
+    pending_export: bool,
+    /// Image base mirror for the export's url resolution (appendix D-6).
+    image_base: Option<PathBuf>,
 }
 
 impl Shell {
@@ -162,6 +169,9 @@ impl Shell {
             url_input,
             dark: false,
             status: "启动中".to_string(),
+            export_engine: Arc::new(Mutex::new(crate::export_pdf::make_engine())),
+            pending_export: false,
+            image_base: None,
         }
     }
 
@@ -404,6 +414,7 @@ impl Shell {
                             .compact()
                             .on_click(save_as_click),
                     )
+                    .child(Self::export_button(&shell, self.pending_export))
                     .child(
                         Button::new("btn-autosave")
                             .label(if self.auto_save_on {

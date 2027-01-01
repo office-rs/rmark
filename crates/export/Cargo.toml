@@ -13,8 +13,32 @@ rmark-layout.workspace = true
 rmark-renderer.workspace = true
 imaging.workspace = true
 peniko.workspace = true
+kurbo.workspace = true
+# PDF export (Phase 3, Plan G): behind `pdf-export` so the plain facade
+# (and every consumer that does not ask for PDF) never pulls krilla in.
+krilla = { workspace = true, optional = true }
+# The sink's ToUnicode synthesis (reverse cmaps) and the engine's image
+# decode ride the same feature gate as krilla.
+swash = { version = "0.2", optional = true }
+image = { workspace = true, optional = true }
+
+[features]
+default = ["pdf-export"]
+pdf-export = ["dep:krilla", "dep:swash", "dep:image"]
+
+[[bench]]
+name = "pdf"
+harness = false
 
 [dev-dependencies]
 rmark-corpus.workspace = true
 rmark-parser.workspace = true
 rmark-theme.workspace = true
+# Re-listed with the feature override so the renderer's test-only
+# reconciliation surface (scene_fold) unifies ON for test builds that
+# include this crate (Plan G task 4): the workspace sweep and
+# `-p rmark-export -p rmark-renderer` run the scene_fold suite; a bare
+# `cargo test -p rmark-renderer` still skips it (single-package runs
+# never execute another crate's test targets).
+rmark-renderer = { workspace = true, features = ["test-support"] }
+criterion.workspace = true

@@ -93,7 +93,7 @@ pub(crate) type DialogSlot<T> = Arc<Mutex<Option<T>>>;
 /// IFileDialog/TaskDialog on the dispatching thread wedges the whole event
 /// loop until user input. rfd's async dialogs run their own thread; the
 /// worker just awaits the future and reports through [`WakeHub`].
-fn spawn_dialog<T: Send + 'static>(
+pub(crate) fn spawn_dialog<T: Send + 'static>(
     wake: &WakeHub,
     future: impl Future<Output = T> + Send + 'static,
 ) -> DialogSlot<T> {
@@ -124,7 +124,7 @@ fn spawn_dialog<T: Send + 'static>(
 /// Collect a dialog slot: `Some(value)` = the dialog finished (the value
 /// is the worker's own answer, cancelled included), `None` = still running
 /// or nothing in flight (a running slot goes back into app state).
-fn collect_dialog<T>(slot: &mut Option<DialogSlot<T>>) -> Option<T> {
+pub(crate) fn collect_dialog<T>(slot: &mut Option<DialogSlot<T>>) -> Option<T> {
     let current = slot.take()?;
     let taken = current
         .lock()

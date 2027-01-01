@@ -6,6 +6,7 @@
 
 import { FontRuntime } from '@office-rs/font-runtime';
 import { editorApi } from './editorApi';
+import { runPdfExport } from './exportFlow';
 import { deferCb, macroDeferCb, scheduleNext, withKick } from './loop';
 import {
   codepointsOf,
@@ -24,13 +25,14 @@ import type {
   ImageState,
   LinkTarget,
   OutlineItem,
+  PdfOptions,
   Rmark,
   RmarkEditor,
   RmarkOptions,
   Rect,
   ThemeSpec,
 } from '../types';
-import type { WasmMarkdown, WasmMarkdownEditing, WasmModule } from './wasmTypes';
+import type { WasmMarkdown, WasmMarkdownEditing, WasmMarkdownExport, WasmModule } from './wasmTypes';
 
 /** Whole-viewport raster pixel cap for CPU-fallback instances (C-3). */
 const CPU_MAX_PIXELS = 8_000_000;
@@ -784,6 +786,29 @@ export function createRmark(
     }
     provideImage(url: string, bytes: Uint8Array): boolean {
       return this.mw.provideImage(url, bytes);
+    }
+    /**
+     * PDF export (Plan G) — full entry only at the TYPE level
+     * (`RmarkExporter` / `RmarkEditor`); the /view wasm build has no
+     * exportPdf, so a call there throws with the real reason (the same
+     * contract as editable init). Runs the image pre-fetch then the
+     * synchronous wasm export (exportFlow.ts).
+     */
+    async exportPdf(opts?: PdfOptions): Promise<Uint8Array> {
+      const emw = this.mw as unknown as WasmMarkdownExport;
+      if (typeof emw.exportPdf !== 'function') {
+        throw new Error('this @office-rs/rmark/view build has no exportPdf; use the full entry');
+      }
+      return runPdfExport(
+        {
+          mw: this.mw,
+          cpu: this.cpu,
+          imageLoader: this.opts.imageLoader,
+          imageBase: this.opts.imageBase,
+          kick: () => this.kick(),
+        },
+        opts,
+      );
     }
     pauseRendering(): void {
       this.cancelLoop();

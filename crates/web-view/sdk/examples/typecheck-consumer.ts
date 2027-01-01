@@ -66,7 +66,21 @@ export async function viewEntry(): Promise<RmarkViewInstance> {
   const viewer = await Rmark.init(el);
   await viewer.loadSource('hello');
   viewer.scrollToAnchor('intro');
+  // The /view entry has no exportPdf — not even at the type level (Plan
+  // G task 5). The expect-error proves the absence: if the /view types
+  // ever grow the member, this file fails to compile.
+  // @ts-expect-error exportPdf is full-entry only
+  void viewer.exportPdf;
   return viewer;
+}
+
+// The full entry's export surface (Plan G task 5): init resolves to an
+// RmarkExporter — exportPdf with the host-side options object.
+export async function exportEntry(): Promise<Uint8Array> {
+  const { Rmark } = await import('@office-rs/rmark');
+  const viewer = await Rmark.init(el);
+  await viewer.loadSource('# hi');
+  return viewer.exportPdf({ pageSize: 'letter', margins: { left: 40 }, title: 'T' });
 }
 
 // The wasm-free file entry: pick → decode → (host edits) → save or

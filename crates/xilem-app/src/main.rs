@@ -19,7 +19,7 @@ use rmark_file::AutoSave;
 use rmark_xilem_view::{markdown_with_config, MarkdownCommand, MarkdownCommandQueue, WakeHub};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use xilem::masonry::peniko::Color;
 use xilem::view::{flex_col, flex_row, FlexExt};
 use xilem::{EventLoop, WidgetView, WindowOptions, Xilem};
@@ -31,7 +31,7 @@ mod preflight;
 mod status_bar;
 mod toolbar;
 
-use host::file_session;
+use host::{export_pdf, file_session};
 
 /// Combined application state. Plain data — every mutation flows through
 /// xilem (button handlers, markdown view handlers), so no locks are
@@ -121,6 +121,19 @@ struct AppState {
     status: String,
     /// Image base directory for the view (the opened file's parent).
     image_base: Option<PathBuf>,
+    /// The host-owned PDF export engine (Plan G task 6): fonts registered
+    /// once at startup; the export job locks it on its own thread. Kept
+    /// separate from the component's font/image world.
+    export_engine: Arc<Mutex<rmark_export::ExportEngine>>,
+    /// The 导出 PDF picker running on its worker thread (same slot shape
+    /// as the open/save-as dialogs).
+    pending_export_pick: Option<file_session::DialogSlot<Option<PathBuf>>>,
+    /// The export job in flight: the thread parks the outcome; pump
+    /// collects it on the next rerun.
+    pending_export: Option<file_session::DialogSlot<Result<String, String>>>,
+    /// Toolbar mirror: an export dialog or job is in flight (the 导出 PDF
+    /// button disables on it).
+    exporting: bool,
 }
 
 /// Built-in starter document so the window is never empty.
@@ -140,8 +153,10 @@ fn push(app: &mut AppState, f: impl Fn(&mut MarkdownComponent) + Send + Sync + '
 
 fn app_logic(app: &mut AppState) -> impl WidgetView<AppState> + use<> {
     // File session first: autosave expiry, watcher events, slot collects.
-    // Its status writes flow straight into the views built below.
+    // Its status writes flow straight into the views built below. The
+    // export flow collects its own slots right after (Plan G task 6).
     file_session::pump(app);
+    export_pdf::pump(app);
 
     // The markdown widget, with the component callback surface mapped to
     // host state. Any handled callback returns Action(()), rerunning this
@@ -266,6 +281,12 @@ fn main() -> Result<(), xilem::winit::error::EventLoopError> {
         dark: false,
         status: "启动中".to_string(),
         image_base: None,
+        // Fonts register once here; a total failure leaves the engine
+        // empty and the export reports NoFonts at export time.
+        export_engine: Arc::new(Mutex::new(export_pdf::make_engine())),
+        pending_export_pick: None,
+        pending_export: None,
+        exporting: false,
     };
 
     let window_options = WindowOptions::new("rmark");

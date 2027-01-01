@@ -230,8 +230,14 @@ impl WasmMarkdown {
         if self.target.is_cpu() {
             // vello_cpu cannot draw image brushes (appendix C-3): the SDK
             // learns the delivery failed and the block stays a placeholder.
+            // The export engine mirrors the component's deliveries, so it
+            // is not fed either (a CPU instance exports placeholders).
             return Ok(false);
         }
+        // Same bytes to the export engine (Plan G): it keeps its own
+        // decoded copy — wasm_markdown.rs explains the split worlds.
+        #[cfg(feature = "pdf-export")]
+        crate::wasm_markdown::export_engine_provide_image(url, bytes);
         Ok(self.component.provide_image(url, Ok(bytes.to_vec())))
     }
 
@@ -358,6 +364,10 @@ impl WasmMarkdown {
     /// Register a whole font; true when the engine accepted the bytes.
     #[wasm_bindgen(js_name = registerFont)]
     pub fn register_font(&mut self, bytes: &[u8]) -> Result<bool, JsValue> {
+        // Same bytes to the export engine (Plan G; wasm_markdown.rs
+        // explains the split worlds).
+        #[cfg(feature = "pdf-export")]
+        crate::wasm_markdown::export_engine_register_font(bytes);
         Ok(self.component.register_font_data(bytes.to_vec()))
     }
 
@@ -370,12 +380,56 @@ impl WasmMarkdown {
         slice_id: &str,
         display_name: Option<String>,
     ) -> Result<bool, JsValue> {
+        // The export engine has no slice concept: it takes the whole
+        // font file and dedupes by fingerprint, so every slice delivery
+        // of the same file registers exactly once (wasm_markdown.rs).
+        #[cfg(feature = "pdf-export")]
+        crate::wasm_markdown::export_engine_register_font(bytes);
         Ok(self.component.register_font_slice(
             bytes.to_vec(),
             family,
             slice_id,
             display_name.as_deref(),
         ))
+    }
+}
+
+/// The PDF export surface (Plan G task 5): only in the full build — the
+/// `/view` SDK build (`--no-default-features`) drops this whole block,
+/// and `exportPdf` with it. Export does not depend on editing.
+#[cfg(all(target_arch = "wasm32", feature = "pdf-export"))]
+#[wasm_bindgen]
+impl WasmMarkdown {
+    /// Export the component's CURRENT source (the kernel's truth — edits
+    /// change it without an SDK load in sight) as PDF bytes. Synchronous:
+    /// the JS side defers every callback payload, so nothing re-enters
+    /// the instance while this holds it (appendix C-7). `opts_json` is
+    /// the optional camelCase options object string `parse_pdf_options`
+    /// pins (null = all defaults); a broken object is the Err half.
+    /// Warnings (taller-than-page blocks, images the host never
+    /// provided) are engine-internal and dropped here.
+    #[wasm_bindgen(js_name = exportPdf)]
+    pub fn export_pdf(&mut self, opts_json: Option<String>) -> Result<Vec<u8>, JsValue> {
+        let opts =
+            options::parse_pdf_options(opts_json.as_deref()).map_err(|e| JsValue::from_str(&e))?;
+        // Copy the source out first: the component borrow ends before
+        // the export engine (an independent world) is touched.
+        let text = self.component.source().text().to_owned();
+        crate::wasm_markdown::with_export_engine(|engine| {
+            rmark_export::to_pdf_with_warnings(&text, &opts, engine)
+        })
+        .map(|(bytes, _)| bytes)
+        .map_err(|e| {
+            JsValue::from_str(&match e {
+                // Name the fix: the export engine never discovers fonts.
+                rmark_export::ExportError::NoFonts => "no fonts registered: call exportPdf only \
+                 after fonts are registered (the fonts / fontSlices init options, or \
+                 registerFont* on this instance)"
+                    .to_string(),
+                rmark_export::ExportError::Parse(m) => format!("failed to export PDF: {m}"),
+                rmark_export::ExportError::Pdf(m) => format!("failed to export PDF: {m}"),
+            })
+        })
     }
 }
 

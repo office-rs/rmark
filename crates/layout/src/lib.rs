@@ -22,6 +22,7 @@ pub mod footnote;
 pub mod source_mode;
 pub mod table;
 pub mod progressive;
+pub mod paginate;
 pub mod text_block;
 pub mod types;
 
@@ -32,6 +33,9 @@ pub use break_lines::break_lines;
 pub use block::{BlockContent, CodeBlockLayout, ImageLayout, LaidBlock, ListLayout, TableLayout};
 pub use digest::{layout_digest, layout_digest_visible, Digest};
 pub use document::{layout_blocks_full, DocumentLayout};
+pub use paginate::{
+    paginate, Margins, PageSlice, PageSpec, PaginatedLayout, PaginateWarning, PageSize, SliceItem,
+};
 pub use text_block::{HitTest, TextBlock};
 pub use types::{FontRole, LayoutOptions, LinePlan, Mode, Rect, RunStyle};
 
@@ -82,6 +86,10 @@ mod table_tests;
 #[cfg(test)]
 #[path = "progressive_tests.rs"]
 mod progressive_tests;
+
+#[cfg(test)]
+#[path = "paginate_tests.rs"]
+mod paginate_tests;
 
 #[cfg(test)]
 #[path = "test_support.rs"]

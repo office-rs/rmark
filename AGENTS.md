@@ -51,12 +51,13 @@ cargo test -j 2 --workspace      # -j 2 on this machine (link.exe 1102 above tha
 cargo test -p rmark-layout       # crate-scoped
 cargo test -p rmark-editor       # editing kernel (layer 5, std-only)
 cargo test -p rmark-html -p rmark-file   # paste converter + file policies (Plan F)
+cargo test -p rmark-export       # headless facade + PDF export (Plan G)
 cargo test -p rmark-component --no-default-features   # editing feature OFF must compile (Plan A contract)
 cargo test -p rmark-xilem-view -p rmark-gpui-view   # native adapter lines
 cargo run -p rmark-xilem-app     # xilem reference host (GUI)
 cargo run -p rmark-gpui-app      # gpui reference host (GUI, Windows-only build)
 cargo clippy --no-deps           # lint target crates, not deps
-cargo bench -p rmark-parser -p rmark-layout -p rmark-component   # criterion benches; baseline docs/design/perf-baseline.md
+cargo bench -p rmark-parser -p rmark-layout -p rmark-component -p rmark-export   # criterion benches; baseline docs/design/perf-baseline.md
 cargo xtask layers               # layer rule (table in xtask/src/layers.rs)
 cargo xtask ratchet              # size/in-file-test/clippy stock may only shrink
 cargo xtask ratchet --update     # re-baseline after a deliberate shrink
@@ -78,11 +79,11 @@ cd crates/web-app && npm run type-check && npm test && npm run smoke:nogpu
 | 2 parse | `rmark-parser` | pulldown-cmark → `Document` (single entry) |
 | 2 paste | `rmark-html` | pasted HTML → markdown (`to_markdown` + `escape_text`, GFM tables) |
 | 2 highlight | `rmark-highlight` | `(lang, code) -> semantic spans`; syntect behind a feature |
-| 3 layout | `rmark-layout` | flatten → shape_line → first-fit break → blocks → geometry + digest |
-| 3 render | `rmark-renderer` | `DocumentLayout` → `imaging::record::Scene` + chrome |
+| 3 layout | `rmark-layout` | flatten → shape_line → first-fit break → blocks → geometry + digest + paginate |
+| 3 render | `rmark-renderer` | `DocumentLayout` → `imaging::record::Scene` + chrome + per-page scenes |
 | 5 editing | `rmark-editor` | TextEdit + History + motion + transforms + format + three-way merge (std-only) |
 | 5 facade | `rmark-component` | `MarkdownComponent` (read-only phase 1) |
-| 5 facade | `rmark-export` | `to_html` / `render_to_scene` (peer of component) |
+| 5 facade | `rmark-export` | `to_html` / `render_to_scene` / `to_pdf` behind `pdf-export` (peer of component) |
 | 7 adapter | `rmark-xilem-view` | masonry `MarkdownWidget` + xilem `markdown()` view, command queue |
 | 7 adapter | `rmark-gpui-view` | `MarkdownGpuiView` Entity/Element, two-half `GpuiSink`, `GpuiMarkdownHandle` (Windows-only build) |
 | 7 web | `rmark-web-view` | wasm factories, WebGPU replay + vello_cpu fallback, callback bridge |
@@ -112,7 +113,8 @@ Read the matching file BEFORE working in an area:
 | Editing kernel (Plan D) design | docs/design/04-editing-kernel.md |
 | Structured editing (transforms / three modes / FormatState, Plan E) design | docs/design/05-structured-editing.md |
 | File / format / paste (Plan F) design | docs/design/06-file-format-paste.md |
-| Next work | Plans A–F are DONE — **Phase 2 complete** (source / live preview / WYSIWYG editing + structured transforms + formatting + files + rich paste); Phase 3 proceeds per the owner's Plan G (docs/superpowers/plans/2026-12-31-rmark-pdf-export.md, spec: docs/superpowers/specs/2026-12-31-rmark-phase3-design.md), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
+| PDF export (Plan G) design | docs/design/07-pdf-export.md |
+| Next work | Plans A–F are DONE — **Phase 2 complete** (source / live preview / WYSIWYG editing + structured transforms + formatting + files + rich paste); Plan G (PDF export) DONE — Phase 3 continues per the owner's Plan H (SVG + extended syntax), plan pending (phase3 spec §6: docs/superpowers/specs/2026-12-31-rmark-phase3-design.md), plus the deferred review minors + perf debt in docs/design/perf-baseline.md |
 | Family conventions, xtask patterns, golden digest shape | D:/code/rword (READ-ONLY reference repo; esp. its AGENTS.md, xtask/src, crates/layout digest + golden) |
 | office-rs-fonts API (`shape_line`, `ShapedText`, `FontLoader`) | C:/Users/flw/.cargo/git/checkouts/fonts-eb59dd11ecbb8472/0d2a6da/crates/fonts/src/ — read it, never guess |
 | Golden fonts regeneration | tools/golden_fonts.py (fonttools subsets; artifacts committed) |
@@ -121,7 +123,7 @@ Read the matching file BEFORE working in an area:
 
 - Workspace-level `cargo test` needs `-j 2` (link.exe error 1102 above that).
 - clippy needs `--no-deps` (dies in the dependency stage otherwise).
-- `npm`/`node` PATH quirks: verify `npm --version` is 11.x; the lockfiles of
+- `npm`/`node` PATH quirks: verify a modern npm (11/12); the lockfiles of
   `crates/web-view/sdk` and `crates/web-app` must resolve to the PUBLIC
   registry (npmjs) — a dev-machine mirror in `resolved:` breaks `npm ci` on
   runners.
@@ -157,3 +159,15 @@ Read the matching file BEFORE working in an area:
 - 自己保存后的 notify 事件要走抑制窗口（echo 规则：重读文件与
   last_written 相同则吞掉）。
 - CFHTML 剥包络只认 StartFragment/EndFragment（无信封 → 去 head）。
+- 导出引擎永不读系统字体——确定性：`ExportEngine::new` 在任何目标都不得做
+  系统字体发现（wasm 语义）；字体必须由宿主显式注册，未注册导出报
+  `NoFonts`，同一输入 + 同一注册序列必须产出字节相同的 PDF。
+- 页几何 = 屏幕几何 + 平移：内容宽度 = 页宽 − 边距（P12 配方：
+  `spec.content_width() + 2×theme.layout.viewport_padding`）；绝不为 PDF
+  调整任何排版参数——doc→page 只是 viewport 平移，绘制代码零特例。
+- bare `cargo test -p rmark-renderer` compiles but skips the scene_fold
+  reconciliation tests (0 tests), and a single `-p rmark-export` never runs
+  another crate's test targets — the net is the workspace sweep
+  `cargo test -j 2 --workspace` (feature unification via rmark-export's
+  `test-support` dev-dep; `-p rmark-export -p rmark-renderer` also works)
+  or `cargo test -p rmark-renderer --features test-support` directly.

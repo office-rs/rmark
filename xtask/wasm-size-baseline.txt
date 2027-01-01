@@ -16,5 +16,16 @@
 # picked up +136 B of codegen shift from the un-gated
 # handlePaste(text, html) bridge signature. Both artifacts rebuilt clean,
 # numbers via `wasm-size --record`.
-full 6588693
-view 6063651
+# 2027-01-01 (Plan G task 5, PDF export): re-baselined for exportPdf — the
+# web full build now carries the krilla PDF encoder + swash + image through
+# rmark-export's pdf-export feature (+2,013,288 B / +30.6%, 88.8% of the
+# rword budget — within it, so NO feature trim: krilla keeps its default
+# raster decoders even though the sink decodes via the `image` crate; the
+# plain-pin parity with rword is worth more than the speculative saving).
+# /view stays krilla-free: rebuilt at 6,064,053 B both with and without the
+# task's changes (+402 B vs the Plan F record is codegen drift that
+# predates this task — measured by rebuilding HEAD with the work stashed;
+# the task's own cfg'd-out surface contributes exactly 0 B). Both artifacts
+# rebuilt clean, numbers via `wasm-size --record`.
+full 8601981
+view 6064053

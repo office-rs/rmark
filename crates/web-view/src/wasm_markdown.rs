@@ -196,3 +196,50 @@ impl WasmMarkdown {
         Ok(md)
     }
 }
+
+// ---- PDF export engine (Plan G task 5) ----
+//
+// The export world (spec §5.1) NEVER shares the interactive FontStack:
+// the component's font registry is a live layout surface (slices arrive
+// per family on demand and re-lay the view), while the export engine
+// needs a fixed, first-registration-ordered font world for
+// deterministic bytes. The engine is therefore a SEPARATE instance kept
+// in a thread_local, fed with the SAME bytes every `registerFont*` /
+// `provideImage` call hands the component — `register_font` dedupes by
+// fingerprint, so repeated slice deliveries of one font file register
+// exactly once, and a duplicate url replaces.
+
+#[cfg(feature = "pdf-export")]
+thread_local! {
+    static EXPORT_ENGINE: std::cell::RefCell<rmark_export::ExportEngine> =
+        std::cell::RefCell::new(rmark_export::ExportEngine::new());
+}
+
+/// Feed the export engine one font registration (same bytes as the
+/// component's call). The engine's bool is ignored: the component's
+/// return value is the wasm surface's truth, and the engine accepts
+/// exactly the bytes the component's font stack accepts.
+#[cfg(feature = "pdf-export")]
+pub(crate) fn export_engine_register_font(bytes: &[u8]) {
+    EXPORT_ENGINE.with(|engine| {
+        let _ = engine.borrow_mut().register_font(bytes.to_vec());
+    });
+}
+
+/// Feed the export engine one image delivery (same bytes as the
+/// component's call; the engine decodes its own RGBA8 copy).
+#[cfg(feature = "pdf-export")]
+pub(crate) fn export_engine_provide_image(url: &str, bytes: &[u8]) {
+    EXPORT_ENGINE.with(|engine| {
+        let _ = engine.borrow_mut().provide_image(url, bytes.to_vec());
+    });
+}
+
+/// Run `f` with the thread's export engine (the `exportPdf` pipeline).
+/// The `borrow_mut` cannot re-enter: `exportPdf` makes no JS calls while
+/// it holds the borrow, and the JS side defers every callback payload
+/// (appendix C-7).
+#[cfg(feature = "pdf-export")]
+pub(crate) fn with_export_engine<R>(f: impl FnOnce(&mut rmark_export::ExportEngine) -> R) -> R {
+    EXPORT_ENGINE.with(|engine| f(&mut engine.borrow_mut()))
+}

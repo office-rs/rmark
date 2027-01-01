@@ -17,12 +17,16 @@ crate-type = ["cdylib", "rlib"]
 name = "rmark_web_view"
 
 [features]
-default = ["editing"]
+default = ["editing", "pdf-export"]
 # Editing (spec §5.14): the /view SDK build is this crate with
 # --no-default-features — the editing methods drop out of the surface.
 # The web full build carries HTML paste (appendix G-4): the paste DOM
 # event supplies the text/html flavor the component prefers when richer.
 editing = ["rmark-component/editing", "rmark-component/html-paste"]
+# PDF export (Phase 3, Plan G Task 1 spike): wires rmark-export's
+# pdf-export feature into the full web build so the wasm-size budget is
+# measured against the real artifact; the /view build stays krilla-free.
+pdf-export = ["rmark-export/pdf-export", "dep:rmark-export"]
 
 [dependencies]
 rmark-doc = { workspace = true }
@@ -31,6 +35,9 @@ rmark-theme = { workspace = true }
 rmark-layout = { workspace = true }
 rmark-renderer = { workspace = true }
 rmark-component = { workspace = true }
+# Headless facade (layer 5): carried only through the `pdf-export`
+# feature; later Plan G tasks add the actual exportPdf surface on it.
+rmark-export = { workspace = true, optional = true }
 # Scene IR + replay sinks (spec §5.5): the adapter consumes Scenes.
 imaging = { workspace = true }
 imaging_vello = { workspace = true }

@@ -36,6 +36,8 @@ const REQUIRED_DIST_FILES = [
   'src/fontFlow.d.ts',
   'src/imageFlow.js',
   'src/imageFlow.d.ts',
+  'src/exportFlow.js',
+  'src/exportFlow.d.ts',
   'src/outline.js',
   'src/outline.d.ts',
   'src/core.js',

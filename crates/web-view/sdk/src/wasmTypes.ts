@@ -157,3 +157,15 @@ export interface WasmMarkdownEditing extends WasmMarkdown {
   /** Format-state reports; the JS side defers the payload (C-7). */
   setOnFormatChange(cb: ((payload: unknown) => void) | null): void;
 }
+
+/**
+ * The PDF export method — present ONLY in the full wasm build; the /view
+ * build (--no-default-features) drops it. Read-only code never names
+ * this type.
+ */
+export interface WasmMarkdownExport extends WasmMarkdown {
+  /** The PDF bytes (Plan G). Synchronous on the wasm side; Err throws.
+   * `optsJson` is the marshalled options object string ('{}' = all
+   * defaults). */
+  exportPdf(optsJson: string): Uint8Array;
+}

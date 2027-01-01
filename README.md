@@ -23,6 +23,10 @@ vello_cpu 回退、字体切片流、双入口）与参考宿主 `crates/web-app
 [docs/design/05-structured-editing.md](docs/design/05-structured-editing.md)，
 文件 / 格式化 / 粘贴设计见
 [docs/design/06-file-format-paste.md](docs/design/06-file-format-paste.md)。
+**Phase 3 Plan G 落地：PDF 导出**（`rmark-layout::paginate` 分页、
+`rmark-renderer::render_page` 每页 Scene、`rmark-export::to_pdf` krilla
+编码、wasm `exportPdf`；设计见
+[docs/design/07-pdf-export.md](docs/design/07-pdf-export.md)）。
 
 ## Live Demo
 
@@ -165,13 +169,47 @@ if (picked) {
 叠 → 一个 undo 组合并；重叠/相邻 → 冲突交宿主对话框）。设计见
 [docs/design/06-file-format-paste.md](docs/design/06-file-format-paste.md)。
 
+## PDF Export Quick Start（Plan G）
+
+Rust（`rmark-export`，feature `pdf-export` 默认开；导出世界独立于交互
+世界，引擎**从不读系统字体**——字体由宿主注册，字节确定输出）：
+
+```rust
+use rmark_export::{to_pdf, ExportEngine, ImagePolicy, PdfOptions};
+use rmark_layout::{Margins, PageSpec, PageSize};
+
+let mut engine = ExportEngine::new();
+engine.register_font_file("C:/Windows/Fonts/segoeui.ttf")?;   // native 便捷方法
+engine.register_font(std::fs::read("NotoSansCJKsc.otf")?)?;   // 或直接喂字节
+let opts = PdfOptions {
+    spec: PageSpec { size: PageSize::A4, margins: Margins::default() },
+    theme: rmark_theme::Theme::light(),
+    parse: Default::default(),
+    page_numbers: true,                       // 每页 "n / total" 页脚
+    title: Some("my doc".into()),             // 元数据只有 title，绝无日期
+    images: ImagePolicy::Embedded,            // 缺图占位框 + ImageMissing 警告
+};
+let pdf: Vec<u8> = to_pdf(markdown_text, &opts, &mut engine)?;
+```
+
+web（完整入口实例上的 `exportPdf()`；`/view` 构建没有导出，调用即抛错。
+JS 侧先经 `ensureImages` 预取文档图片再同步导出）：
+
+```ts
+const bytes = await editor.exportPdf({ title: 'doc', embedImages: true });
+```
+
+同一输入、同一注册序列 → 字节相同的 PDF；警告（高于整页的块、缺失图片）
+经 `to_pdf_with_warnings` / 宿主状态栏浮出。设计见
+[docs/design/07-pdf-export.md](docs/design/07-pdf-export.md)。
+
 ## 跑测试 / 基准
 
 ```bash
 cargo test -j 2 --workspace   # 全量（-j 2 是本机 link.exe 的限制）
 cargo test -p rmark-layout --test golden   # 黄金摘要（RMARK_GOLDEN_UPDATE=1 显式重基线）
 node tools/digest-check.mjs   # wasm 侧黄金摘要对账（先 wasm-pack build，见该脚本）
-cargo bench -p rmark-parser -p rmark-layout -p rmark-component -p rmark-editor
+cargo bench -p rmark-parser -p rmark-layout -p rmark-component -p rmark-editor -p rmark-export
 ```
 
 分层与棘轮（CI 与本地同门）：`cargo xtask layers && cargo xtask ratchet &&
